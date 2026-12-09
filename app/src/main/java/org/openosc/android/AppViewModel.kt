@@ -37,6 +37,7 @@ import org.openosc.core.analysis.ProcessingOptions
 import org.openosc.core.bode.BodeControl
 import org.openosc.core.demo.DemoInstrument
 import org.openosc.core.dmm.MeterControl
+import org.openosc.core.dsp.FftWindow
 import org.openosc.core.dsp.Measurement
 import org.openosc.core.files.FileStore
 import org.openosc.core.gen.GeneratorControl
@@ -117,8 +118,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Spoken readings, auto-capture, continuity alert, statistics and logging for the DMM. */
     val assistant = MeterAssistant(app, viewModelScope)
 
-    val processing = MutableStateFlow(ProcessingOptions())
-    val view = MutableStateFlow(ViewOptions(resolution = prefs.getInt("resolution", 4096), sinc = prefs.getBoolean("sinc", true)))
+    val processing = MutableStateFlow(loadProcessing())
+    val view = MutableStateFlow(loadView())
 
     private val _processed = MutableStateFlow<ProcessedFrame?>(null)
     val processed: StateFlow<ProcessedFrame?> = _processed
@@ -420,10 +421,54 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             prefs.edit().putInt("resolution", v.resolution).apply()
         }
         if (v.sinc != old.sinc) prefs.edit().putBoolean("sinc", v.sinc).apply()
+        saveView(v)
     }
 
     fun updateProcessing(change: (ProcessingOptions) -> ProcessingOptions) {
-        processing.value = change(processing.value)
+        val o = change(processing.value)
+        processing.value = o
+        prefs.edit()
+            .putInt("averaging", o.averaging)
+            .putString("fftWindow", o.fftWindow.name)
+            .putBoolean("measure", o.measure)
+            .apply()
+    }
+
+    // The display choices survive a restart; analysis that costs time (FFT, decoders, math) starts off.
+    private fun loadView(): ViewOptions {
+        val d = ViewOptions()
+        val names = prefs.getString("measurements", null)
+        val list = names?.split(',')?.mapNotNull { n -> Measurement.entries.firstOrNull { it.name == n } }
+        return d.copy(
+            resolution = prefs.getInt("resolution", d.resolution),
+            sinc = prefs.getBoolean("sinc", d.sinc),
+            persistence = prefs.getInt("persistence", d.persistence),
+            measurements = if (list.isNullOrEmpty()) d.measurements else list,
+            showMeasurements = prefs.getBoolean("showMeasurements", d.showMeasurements),
+            showOverview = prefs.getBoolean("showOverview", d.showOverview),
+            showInsight = prefs.getBoolean("showInsight", d.showInsight),
+            meterOverlay = prefs.getBoolean("meterOverlay", d.meterOverlay),
+        )
+    }
+
+    private fun saveView(v: ViewOptions) {
+        prefs.edit()
+            .putInt("persistence", v.persistence)
+            .putString("measurements", v.measurements.joinToString(",") { it.name })
+            .putBoolean("showMeasurements", v.showMeasurements)
+            .putBoolean("showOverview", v.showOverview)
+            .putBoolean("showInsight", v.showInsight)
+            .putBoolean("meterOverlay", v.meterOverlay)
+            .apply()
+    }
+
+    private fun loadProcessing(): ProcessingOptions {
+        val d = ProcessingOptions()
+        return d.copy(
+            averaging = prefs.getInt("averaging", d.averaging),
+            fftWindow = prefs.getString("fftWindow", null)?.let { n -> FftWindow.entries.firstOrNull { it.name == n } } ?: d.fftWindow,
+            measure = prefs.getBoolean("measure", d.measure),
+        )
     }
 
     fun captureReference() {

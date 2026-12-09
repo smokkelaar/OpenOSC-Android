@@ -62,6 +62,7 @@ fun ToolsScreen(vm: AppViewModel) {
     Column(Modifier.fillMaxSize().background(Palette.background).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ScreenHeader("Tools", vm)
         DeviceCard(vm)
+        HelpCard()
         ScreenshotCard(vm)
         FilesCard(vm)
         BackupCard(vm)
@@ -448,4 +449,28 @@ private fun sizeText(bytes: Long): String = when {
     bytes >= 1_000_000 -> "%.1f MB".format(bytes / 1e6)
     bytes >= 1_000 -> "%.1f kB".format(bytes / 1e3)
     else -> "$bytes B"
+}
+
+@Composable
+private fun HelpCard() {
+    var open by remember { mutableStateOf(false) }
+    Card("How to use the scope") {
+        if (!open) {
+            TextButton(onClick = { open = true }) { Text("Show gestures and tips") }
+        } else {
+            for (line in listOf(
+                "Pinch horizontally: change the timebase (running) or zoom into the record (stopped).",
+                "Drag sideways: move the trigger point (running) or pan through the record (stopped).",
+                "Drag up or down along the left edge: move the selected channel; along the right edge: the trigger level.",
+                "Double-tap: trigger point back to the middle, or leave the zoom when stopped.",
+                "Cursors: turn them on under Cursors, then drag the lines.",
+                "STOP fetches the whole record; the strip above the plot shows where you are in it.",
+                "History & mask: slide back through the last 100 frames, or let every frame be checked against REF.",
+                "Rotate the phone for a wide plot with the controls beside it.",
+            )) {
+                Text("• $line", color = Palette.text, fontSize = 13.sp)
+            }
+            TextButton(onClick = { open = false }) { Text("Hide") }
+        }
+    }
 }
