@@ -31,13 +31,21 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.openosc.android.AppViewModel
 import org.openosc.android.CursorMode
 import org.openosc.android.TrendTarget
@@ -83,6 +91,22 @@ fun ScopeScreen(vm: AppViewModel) {
     var panel by remember { mutableStateOf<ScopePanel?>(null) }
     var logAxis by remember { mutableStateOf(true) }
     val zoomAcc = remember { floatArrayOf(1f) }
+    val plotLayer = rememberGraphicsLayer()
+    val uiScope = rememberCoroutineScope()
+    var snapNote by remember { mutableStateOf<String?>(null) }
+    val savePng = rememberSaveFile("image/png") { snapNote = it }
+    fun snapshot() {
+        uiScope.launch {
+            try {
+                val bmp = plotLayer.toImageBitmap().asAndroidBitmap()
+                val out = java.io.ByteArrayOutputStream()
+                withContext(Dispatchers.Default) { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out) }
+                savePng("openosc-scope-${stamp()}.png", out.toByteArray())
+            } catch (e: Exception) {
+                snapNote = "Picture failed: ${e.message}"
+            }
+        }
+    }
 
     LaunchedEffect(view.meterOverlay, meter) {
         if (view.meterOverlay) meter?.start()
@@ -189,7 +213,12 @@ fun ScopeScreen(vm: AppViewModel) {
                     modifier = Modifier.fillMaxWidth().height(26.dp).padding(horizontal = 4.dp),
                 )
             }
-            Box(Modifier.weight(1f).fillMaxWidth().padding(4.dp)) {
+            Box(
+                Modifier.weight(1f).fillMaxWidth().padding(4.dp).drawWithContent {
+                    plotLayer.record { this@drawWithContent.drawContent() }
+                    drawLayer(plotLayer)
+                },
+            ) {
                 if (view.xy) XyView(processed, s, Modifier.fillMaxSize()) else WaveformView(
                     processed = processed,
                     settings = s,
@@ -268,7 +297,8 @@ fun ScopeScreen(vm: AppViewModel) {
 
     @Composable
     fun Controls(chipsModifier: Modifier) {
-        TransportRow(vm, s, st, stopped)
+        TransportRow(vm, s, st, stopped, ::snapshot)
+        snapNote?.let { Text(it, color = Palette.textDim, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp)) }
         Row(chipsModifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
             fun toggle(p: ScopePanel) {
                 panel = if (panel == p) null else p
@@ -377,12 +407,13 @@ private fun MeasurementBar(p: ProcessedFrame?, selected: List<Measurement>) {
 }
 
 @Composable
-private fun TransportRow(vm: AppViewModel, s: ScopeSettings?, st: ScopeStatus?, stopped: Boolean) {
+private fun TransportRow(vm: AppViewModel, s: ScopeSettings?, st: ScopeStatus?, stopped: Boolean, onSnapshot: () -> Unit) {
     val e = vm.engine.value ?: return
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         ActionButton(if (stopped) "RUN" else "STOP", if (stopped) Palette.ok else Palette.bad) { if (stopped) e.run() else e.stopAcquisition() }
         ActionButton("SINGLE", if (st?.sweep == Sweep.SINGLE) Palette.warn else Palette.accent) { e.single() }
         ActionButton("AUTO") { e.autoSetup() }
+        SmallButton("PNG", onSnapshot)
         Spacer(Modifier.weight(1f))
         SmallButton("−") { e.stepTimeScale(+1) }
         Text(
