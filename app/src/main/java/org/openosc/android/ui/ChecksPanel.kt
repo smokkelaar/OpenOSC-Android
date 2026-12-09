@@ -45,7 +45,7 @@ fun verdictColor(v: Verdict): Color = when (v) {
 }
 
 /** Applies a guided check's setup to CH1 and the trigger. */
-private fun apply(e: ScopeEngine, s: CheckSetup) {
+private fun applyCheckSetup(e: ScopeEngine, s: CheckSetup) {
     e.setChannelEnabled(1, true)
     e.setCoupling(1, s.ac)
     if (s.auto) {
@@ -111,7 +111,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
         }
         Row {
             ActionButton(if (k == CheckKind.BOUNCE) "Arm" else "Set up the scope", Palette.ok) {
-                apply(e, Checks.setup(k, nominal, family))
+                applyCheckSetup(e, Checks.setup(k, nominal, family))
                 armed = true
             }
             if (k == CheckKind.BOUNCE && armed) {
