@@ -116,6 +116,7 @@ fun MeterScreen(vm: AppViewModel) {
             ActionButton(if (mv.relative != null) "REL off" else "REL") { vm.assistant.toggleRelative() }
             ActionButton(if (mv.hold) "Release" else "HOLD", Palette.warn) { vm.assistant.toggleHold() }
             ActionButton("Reset stats") { vm.assistant.resetStats() }
+            ActionButton("Float") { vm.requestPip(org.openosc.android.AppViewModel.PipContent.METER) }
         }
 
         SectionTitle("Function")

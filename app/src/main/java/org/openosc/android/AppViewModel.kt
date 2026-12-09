@@ -156,6 +156,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val bleDevices = MutableStateFlow<List<BleDevice>>(emptyList())
     val bleScanning = MutableStateFlow(false)
     val bleError = MutableStateFlow<String?>(null)
+
+    // Picture-in-picture: the floating window shows the meter reading or the trace.
+    enum class PipContent { METER, SCOPE }
+    val pip = MutableStateFlow(false)
+    val pipContent = MutableStateFlow(PipContent.SCOPE)
+    /** Float automatically when the user leaves the app (home button) while connected. */
+    val autoFloat = MutableStateFlow(prefs.getBoolean("autoFloat", false))
+    val pipRequests = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private var scanJob: Job? = null
 
     private var linkScope: CoroutineScope? = null
@@ -495,10 +503,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _log.value = if (cur.size >= 400) cur.drop(100) + line else cur + line
     }
 
+    fun requestPip(content: PipContent) {
+        pipContent.value = content
+        pipRequests.tryEmit(Unit)
+    }
+
+    fun setPip(on: Boolean) {
+        pip.value = on
+        meterNeeded(false)
+    }
+
+    fun setAutoFloat(on: Boolean) {
+        autoFloat.value = on
+        prefs.edit().putBoolean("autoFloat", on).apply()
+    }
+
+    /** Whether leaving the app should open the floating window. */
+    fun floatOnLeave(): Boolean = autoFloat.value && connection.value is Connection.Connected
+
     /** Keeps the DMM polling while something needs it (meter screen, overlay or a running log). */
     fun meterNeeded(screenVisible: Boolean) {
         val m = _meter.value ?: return
-        if (screenVisible || view.value.meterOverlay || assistant.options.value.logging || assistant.dischargeRunning) m.start() else m.stop()
+        val floating = pip.value && pipContent.value == PipContent.METER
+        if (screenVisible || floating || view.value.meterOverlay || assistant.options.value.logging || assistant.dischargeRunning) m.start() else m.stop()
     }
 
     override fun onCleared() {

@@ -708,6 +708,10 @@ private fun DisplayPanel(vm: AppViewModel, onClose: () -> Unit) {
         SwitchRow("Record overview strip", view.showOverview) { v -> vm.updateView { it.copy(showOverview = v) } }
         SwitchRow("Signal hints", view.showInsight) { v -> vm.updateView { it.copy(showInsight = v) } }
         SwitchRow("Multimeter reading on the scope", view.meterOverlay) { v -> vm.updateView { it.copy(meterOverlay = v) } }
+        val autoFloat by vm.autoFloat.collectAsState()
+        SectionTitle("Floating window")
+        SwitchRow("Float when leaving the app (keep the trace or reading over a datasheet)", autoFloat) { vm.setAutoFloat(it) }
+        ActionButton("Float now") { vm.requestPip(AppViewModel.PipContent.SCOPE) }
         SectionTitle("Reference waveform")
         FlowRow {
             ActionButton("Capture REF") { vm.captureReference() }

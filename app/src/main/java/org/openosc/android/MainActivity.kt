@@ -1,13 +1,18 @@
 package org.openosc.android
 
+import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.usb.UsbManager
 import android.os.Bundle
+import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import org.openosc.android.ui.AppRoot
 import org.openosc.android.ui.OpenOscTheme
 
@@ -25,6 +30,23 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (savedInstanceState == null) handleIntent(intent)
+        addOnPictureInPictureModeChangedListener { info -> vm.setPip(info.isInPictureInPictureMode) }
+        lifecycleScope.launch { vm.pipRequests.collect { enterPip() } }
+    }
+
+    /** A small floating window with the reading or the trace, over a datasheet or schematic. */
+    private fun enterPip() {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        try {
+            enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
+        } catch (_: IllegalStateException) {
+            // PiP disabled for this app in the system settings.
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (vm.floatOnLeave()) enterPip()
     }
 
     override fun onNewIntent(intent: Intent) {

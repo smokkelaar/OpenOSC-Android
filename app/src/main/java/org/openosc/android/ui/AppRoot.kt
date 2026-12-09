@@ -13,6 +13,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,7 +37,16 @@ fun AppRoot(vm: AppViewModel) {
     val engine by vm.engine.collectAsState()
     var tab by rememberSaveable { mutableStateOf(Tab.SCOPE) }
     val connected = connection is Connection.Connected && engine != null
+    val pip by vm.pip.collectAsState()
 
+    if (pip) {
+        PipView(vm)
+        return
+    }
+    // The floating window follows the tab the user leaves from.
+    LaunchedEffect(tab) {
+        vm.pipContent.value = if (tab == Tab.METER) AppViewModel.PipContent.METER else AppViewModel.PipContent.SCOPE
+    }
     if (!connected) {
         ConnectScreen(vm)
         return
