@@ -65,7 +65,7 @@ import org.openosc.core.scope.ScopeEngine
 import org.openosc.core.scope.Units
 import kotlin.math.max
 
-private enum class ScopePanel { CH1, CH2, TRIG, MATH, FFT, DECODE, CURSOR, MEAS, POWER, CAPTURE, DISPLAY }
+private enum class ScopePanel { CH1, CH2, TRIG, MATH, FFT, DECODE, CURSOR, MEAS, CHECK, POWER, CAPTURE, DISPLAY }
 
 @Composable
 fun ScopeScreen(vm: AppViewModel) {
@@ -286,6 +286,7 @@ fun ScopeScreen(vm: AppViewModel) {
                         ScopePanel.DECODE -> DecodePanel(vm, processed) { panel = null }
                         ScopePanel.CURSOR -> CursorPanel(vm) { panel = null }
                         ScopePanel.MEAS -> MeasurePanel(vm, processed) { panel = null }
+                        ScopePanel.CHECK -> ChecksPanel(vm, processed) { panel = null }
                         ScopePanel.POWER -> PowerPanel(vm, processed) { panel = null }
                         ScopePanel.CAPTURE -> CapturePanel(vm) { panel = null }
                         ScopePanel.DISPLAY -> DisplayPanel(vm) { panel = null }
@@ -313,6 +314,7 @@ fun ScopeScreen(vm: AppViewModel) {
             Choice("Decode", panel == ScopePanel.DECODE || processing.decoder != null, Palette.ok) { toggle(ScopePanel.DECODE) }
             Choice("Cursors", panel == ScopePanel.CURSOR || view.cursors != CursorMode.OFF, Palette.cursor) { toggle(ScopePanel.CURSOR) }
             Choice("Measure", panel == ScopePanel.MEAS) { toggle(ScopePanel.MEAS) }
+            Choice("Checks", panel == ScopePanel.CHECK, Palette.ok) { toggle(ScopePanel.CHECK) }
             Choice("Power", panel == ScopePanel.POWER || processing.power != null, Palette.warn) { toggle(ScopePanel.POWER) }
             Choice("History & mask", panel == ScopePanel.CAPTURE || historyIndex != null || maskOn.enabled, Palette.cursor) { toggle(ScopePanel.CAPTURE) }
             Choice("Display", panel == ScopePanel.DISPLAY) { toggle(ScopePanel.DISPLAY) }

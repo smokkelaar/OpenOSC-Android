@@ -1,0 +1,69 @@
+package org.openosc.core
+
+import org.openosc.core.analysis.CheckKind
+import org.openosc.core.analysis.Checks as C
+import org.openosc.core.analysis.LogicFamily
+import org.openosc.core.analysis.Verdict as V
+import org.openosc.core.dsp.Measurement as M
+import org.openosc.core.dsp.MeasurementSet
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class ChecksTest {
+    private fun ms(vararg p: Pair<M, Double>) = MeasurementSet(
+        DoubleArray(M.entries.size) { Double.NaN }.also { a -> for ((k, v) in p) a[k.ordinal] = v },
+    )
+
+    @Test
+    fun rippleAndServoAndFan() {
+        val r = C.ripple(ms(M.VPP to 0.3, M.FREQ to 100.0), 12.0)
+        assertEquals(V.WARN, r.verdict)
+        assertTrue(r.summary.contains("full-wave"), r.summary)
+        assertEquals(V.GOOD, C.ripple(ms(M.VPP to 0.02, M.FREQ to 65e3), 5.0).verdict)
+        val servo = C.pwm(ms(M.FREQ to 50.0, M.DUTY to 7.5, M.POS_WIDTH to 1.5e-3, M.TOP to 5.0, M.BASE to 0.0))
+        assertTrue(servo.summary.startsWith("RC servo"), servo.summary)
+        assertTrue(servo.lines.any { it.value.startsWith("50 %") })
+        val fan = C.pwm(ms(M.FREQ to 25e3, M.DUTY to 40.0, M.POS_WIDTH to 16e-6, M.TOP to 3.3, M.BASE to 0.0))
+        assertTrue(fan.summary.startsWith("PC fan"), fan.summary)
+    }
+
+    @Test
+    fun oscillatorLogicAndSetup() {
+        assertEquals(V.GOOD, C.oscillator(ms(M.FREQ to 16_000_800.0, M.VPP to 1.0), 16e6).verdict)
+        val overtone = C.oscillator(ms(M.FREQ to 9_000_000.0, M.VPP to 1.0), 27e6)
+        assertEquals(V.BAD, overtone.verdict)
+        assertTrue(overtone.summary.contains("1/3"), overtone.summary)
+        assertEquals(V.BAD, C.oscillator(ms(M.VPP to 0.005), 16e6).verdict)
+        val weak = C.logic(ms(M.TOP to 2.1, M.BASE to 0.1, M.FREQ to 1e5, M.RISE to 3e-7, M.FALL to 3e-7, M.OVERSHOOT to 5.0), LogicFamily.LVCMOS33)
+        assertEquals(V.BAD, weak.verdict)
+        val good = C.logic(ms(M.TOP to 3.3, M.BASE to 0.05, M.FREQ to 1e5, M.RISE to 2e-8, M.FALL to 2e-8, M.OVERSHOOT to 4.0), LogicFamily.LVCMOS33)
+        assertEquals(V.GOOD, good.verdict)
+        assertEquals(0.2, C.setup(CheckKind.RIPPLE, 12.0, LogicFamily.LVCMOS33).voltsPerDiv, 1e-12)
+        assertEquals(5e-6, C.timeFor(100e3, 3.0), 1e-15)
+        assertEquals(1.0, C.ceil125(1.0), 1e-12)
+        assertEquals(2.0, C.ceil125(1.2), 1e-12)
+    }
+
+    @Test
+    fun bounceCount() {
+        // High, then a falling edge with three bounces over 2 ms, then low.
+        val dt = 10e-6
+        val v = FloatArray(1000) { k ->
+            val t = k * dt
+            when {
+                t < 1e-3 -> 3.3f
+                t < 1.3e-3 -> 0f
+                t < 1.6e-3 -> 3.3f
+                t < 2.5e-3 -> 0f
+                t < 3.0e-3 -> 3.3f
+                else -> 0f
+            }
+        }
+        val b = C.bounce(v, 0.0, dt, 1.65, 3.3)
+        assertEquals(5, b.transitions)
+        assertEquals(2e-3, b.durationS, 2 * dt)
+        assertEquals(5, C.debounceMs(b.durationS))
+        assertEquals(V.WARN, C.bounceResult(b, true).verdict)
+    }
+}

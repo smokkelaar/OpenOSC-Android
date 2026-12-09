@@ -86,6 +86,12 @@ class ScreenshotTour {
         vm.updateView { it.copy(xy = true) }
         settle(1200)
         shot("03-scope-xy")
+        vm.updateView { it.copy(xy = false) }
+        compose.onNodeWithText("Checks").performScrollTo().performClick()
+        compose.onNodeWithText("PWM, servo or fan signal").performClick()
+        compose.onNodeWithText("Set up the scope").performClick()
+        settle(2500)
+        shot("04-scope-checks")
     }
 
     @Test

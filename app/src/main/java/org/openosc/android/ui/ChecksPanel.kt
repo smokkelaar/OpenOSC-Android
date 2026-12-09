@@ -1,0 +1,150 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
+package org.openosc.android.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.openosc.android.AppViewModel
+import org.openosc.core.analysis.CheckKind
+import org.openosc.core.analysis.CheckResult
+import org.openosc.core.analysis.CheckSetup
+import org.openosc.core.analysis.Checks
+import org.openosc.core.analysis.LogicFamily
+import org.openosc.core.analysis.ProcessedFrame
+import org.openosc.core.analysis.Verdict
+import org.openosc.core.model.Sweep
+import org.openosc.core.scope.ScopeEngine
+import org.openosc.core.scope.Units
+
+fun verdictColor(v: Verdict): Color = when (v) {
+    Verdict.GOOD -> Palette.ok
+    Verdict.WARN -> Palette.warn
+    Verdict.BAD -> Palette.bad
+    Verdict.INFO -> Palette.text
+}
+
+/** Applies a guided check's setup to CH1 and the trigger. */
+private fun apply(e: ScopeEngine, s: CheckSetup) {
+    e.setChannelEnabled(1, true)
+    e.setCoupling(1, s.ac)
+    if (s.auto) {
+        e.autoSetup()
+        return
+    }
+    e.setChannelScale(1, s.voltsPerDiv)
+    // AC signals sit in the middle; DC logic starts three divisions below the centre.
+    e.setChannelOffset(1, if (s.ac) 0.0 else -3 * s.voltsPerDiv)
+    e.setTimeScale(s.secondsPerDiv)
+    e.setTriggerMode("EDGE")
+    e.setTriggerSource(1)
+    e.setTriggerSlope(s.triggerRising)
+    e.setTriggerLevel(s.triggerLevel)
+    e.setTriggerPosition(s.triggerPositionPercent)
+    if (s.single) {
+        e.single()
+    } else {
+        e.setSweep(Sweep.AUTO)
+        e.run()
+    }
+}
+
+/**
+ * Guided checks on the scope tab: one tap sets the scope up for a common job, and the phone
+ * turns each frame's measurements into a plain verdict.
+ */
+@Composable
+fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
+    val engine by vm.engine.collectAsState()
+    val e = engine ?: return
+    val status by e.status.collectAsState()
+    var kind by rememberSaveable { mutableStateOf<CheckKind?>(null) }
+    var nominalText by rememberSaveable { mutableStateOf("") }
+    var family by rememberSaveable { mutableStateOf(LogicFamily.LVCMOS33) }
+    var armed by remember { mutableStateOf(false) }
+
+    Panel("Guided checks", onClose) {
+        FlowRow {
+            for (k in CheckKind.entries) Choice(k.title, k == kind) {
+                kind = k
+                armed = false
+            }
+        }
+        val k = kind
+        if (k == null) {
+            Text("Pick a job: the scope is set up for it and every frame gets a verdict.", color = Palette.textDim, fontSize = 12.sp)
+            return@Panel
+        }
+        Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
+        val nominal = Units.parse(nominalText)
+        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR) {
+            OutlinedTextField(
+                value = nominalText,
+                onValueChange = { nominalText = it },
+                label = { Text(if (k == CheckKind.RIPPLE) "Nominal DC voltage, e.g. 12" else "Nominal frequency, e.g. 16M or 32.768k") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (k == CheckKind.LOGIC || k == CheckKind.BOUNCE) {
+            ChoiceRow(null, LogicFamily.entries, family, { it.label }) { family = it }
+        }
+        Row {
+            ActionButton(if (k == CheckKind.BOUNCE) "Arm" else "Set up the scope", Palette.ok) {
+                apply(e, Checks.setup(k, nominal, family))
+                armed = true
+            }
+            if (k == CheckKind.BOUNCE && armed) {
+                Spacer(Modifier.width(8.dp))
+                ActionButton("Re-arm") { e.single() }
+            }
+        }
+        val m = p?.measurements?.get(1)
+        val result: CheckResult = when (k) {
+            CheckKind.RIPPLE -> Checks.ripple(m, nominal)
+            CheckKind.PWM -> Checks.pwm(m)
+            CheckKind.OSCILLATOR -> Checks.oscillator(m, nominal, p?.insight?.takeIf { it.channel == 1 })
+            CheckKind.LOGIC -> Checks.logic(m, family)
+            CheckKind.BOUNCE -> {
+                val captured = armed && status?.stopped == true
+                val t = p?.traces?.get(1)
+                val b = if (captured && t != null) Checks.bounce(t.samples(), t.t0, t.dt, family.supply / 2, family.supply) else null
+                Checks.bounceResult(b, captured)
+            }
+        }
+        CheckResultView(result)
+    }
+}
+
+@Composable
+fun CheckResultView(r: CheckResult) {
+    Column(Modifier.padding(top = 4.dp)) {
+        Text(r.summary, color = verdictColor(r.verdict), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+        for (line in r.lines) {
+            Row {
+                Text(line.label, color = Palette.textDim, fontSize = 12.sp, modifier = Modifier.width(130.dp))
+                Text(line.value, color = verdictColor(line.verdict), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            }
+        }
+    }
+}
