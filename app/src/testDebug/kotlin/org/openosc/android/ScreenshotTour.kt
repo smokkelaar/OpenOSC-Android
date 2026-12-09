@@ -19,6 +19,7 @@ import org.openosc.core.dsp.Measurement
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLooper
 
 /**
  * A tour of the app in demo mode, rendered on the JVM (Robolectric native graphics) so CI can
@@ -45,22 +46,40 @@ class ScreenshotTour {
     }
 
     private fun shot(name: String) {
-        compose.waitForIdle()
+        pump()
         compose.onRoot().captureRoboImage("build/screenshots/$name.png")
     }
 
-    /** Lets the demo instrument stream for a while; the UI catches up at the next idle. */
+    /**
+     * The test runs on Robolectric's main thread: run what the background work posted to the
+     * main looper (view model coroutines), then let Compose catch up.
+     */
+    private fun pump() {
+        ShadowLooper.idleMainLooper()
+        compose.waitForIdle()
+    }
+
+    /** Lets the demo instrument stream for a while. */
     private fun settle(ms: Long) {
         val end = System.currentTimeMillis() + ms
         while (System.currentTimeMillis() < end) {
-            Thread.sleep(50)
-            compose.waitForIdle()
+            Thread.sleep(40)
+            pump()
+        }
+    }
+
+    private fun waitFor(timeoutMs: Long, what: String, condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (!condition()) {
+            check(System.currentTimeMillis() < end) { "Timed out waiting for $what (connection ${vm.connection.value})" }
+            Thread.sleep(40)
+            pump()
         }
     }
 
     private fun connectDemo() {
         vm.connectDemo()
-        compose.waitUntil(20_000) { vm.processed.value != null }
+        waitFor(20_000, "the first processed frame") { vm.processed.value != null }
         settle(1500)
     }
 

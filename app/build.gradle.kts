@@ -95,6 +95,7 @@ android {
                 // Screenshot tour (src/testDebug): Robolectric native graphics, the demo
                 // instrument and the host build of the DSP library when it exists.
                 test.systemProperty("robolectric.graphicsMode", "NATIVE")
+                test.systemProperty("roborazzi.test.record", "true")
                 val hostLib = rootDir.resolve("dsp/build-host/libopenoscdsp.so")
                 if (hostLib.exists()) test.systemProperty("openosc.dsp.lib", hostLib.absolutePath)
                 test.maxHeapSize = "3g"
