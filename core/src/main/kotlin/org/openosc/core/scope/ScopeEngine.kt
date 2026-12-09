@@ -272,6 +272,44 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
         send("TRIG:EDGE:NREJ ${if (on) 1 else 0}", affectsWindow = false)
     }
 
+    /** Trigger type: EDGE, PULS (pulse width), RUNT, SLOP (rise/fall time) or VID (video). */
+    fun setTriggerMode(mode: String) {
+        optimistic { it.copy(triggerMode = mode) }
+        send("TRIG:MODE $mode", affectsWindow = false)
+    }
+
+    /** Time condition of pulse width, runt and rise/fall: ANY, LESS, GRE, INS or OUTS. */
+    fun setTriggerWhen(condition: String) {
+        optimistic { it.copy(triggerWhen = condition) }
+        send("TRIG:WHEN $condition", affectsWindow = false)
+    }
+
+    fun setTriggerTimeLow(seconds: Double) {
+        optimistic { it.copy(triggerTimeLow = seconds) }
+        send("TRIG:TIME:LOW ${Units.scpi(seconds)}", affectsWindow = false)
+    }
+
+    fun setTriggerTimeHigh(seconds: Double) {
+        optimistic { it.copy(triggerTimeHigh = seconds) }
+        send("TRIG:TIME:UPP ${Units.scpi(seconds)}", affectsWindow = false)
+    }
+
+    fun setTriggerLevelLow(volts: Double) {
+        optimistic { it.copy(triggerLevelLow = volts) }
+        send("TRIG:LEV:LOW ${Units.scpi(volts)}", affectsWindow = false)
+    }
+
+    fun setTriggerLevelHigh(volts: Double) {
+        optimistic { it.copy(triggerLevelHigh = volts) }
+        send("TRIG:LEV:HIGH ${Units.scpi(volts)}", affectsWindow = false)
+    }
+
+    /** Pulse polarity for the qualified types (the edge slope for Edge). */
+    fun setTriggerPolarity(positive: Boolean) {
+        optimistic { it.copy(triggerRising = positive) }
+        send("TRIG:POL ${if (positive) "POS" else "NEG"}", affectsWindow = false)
+    }
+
     fun setSweep(sweep: Sweep) {
         _status.value = _status.value?.copy(sweep = sweep)
         send("TRIG:SWE ${sweep.scpi}", affectsWindow = false)

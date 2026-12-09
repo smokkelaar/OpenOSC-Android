@@ -41,6 +41,15 @@ class DemoInstrument(
     private var trigRising = true
     private var trigLevel = 0.0
     private var noiseReject = false
+    private var trigMode = "EDGE"
+    private var trigWhen = "ANY"
+    private var trigTimeLow = 1e-6
+    private var trigTimeHigh = 1e-3
+    private var trigLevelLow = 0.5
+    private var trigLevelHigh = 2.5
+    private var vidStandard = "PAL"
+    private var vidSync = "FIEL"
+    private var vidLine = 1
     private var sweep = "AUTO"
     private var running = true
     private var singleArmed = false
@@ -402,11 +411,32 @@ class DemoInstrument(
             "TRIG:EDGE:SLOP" -> if (query) reply(if (trigRising) "POS" else "NEG") else trigRising = !arg.uppercase().startsWith("NEG")
             "TRIG:EDGE:LEV" -> if (query) reply(num(trigLevel)) else dArg()?.let { trigLevel = it }
             "TRIG:EDGE:NREJ" -> if (query) reply(if (noiseReject) "1" else "0") else noiseReject = bArg() ?: noiseReject
-            "TRIG:MODE" -> if (query) reply("EDGE")
-            "TRIG:WHEN" -> if (query) reply("ANY")
-            "TRIG:TIME:LOW" -> if (query) reply(num(1e-6))
-            "TRIG:TIME:UPP" -> if (query) reply(num(1e-3))
-            "TRIG:LEV:LOW", "TRIG:LEV:HIGH" -> if (query) reply(num(trigLevel))
+            "TRIG:MODE" -> if (query) reply(trigMode) else arg.uppercase().take(4).let { m ->
+                trigMode = when (m) {
+                    "EDGE" -> "EDGE"
+                    "PULS" -> "PULS"
+                    "RUNT" -> "RUNT"
+                    "SLOP" -> "SLOP"
+                    "VID", "VIDE" -> "VID"
+                    else -> {
+                        error(-224, "Illegal parameter value")
+                        trigMode
+                    }
+                }
+            }
+            "TRIG:WHEN" -> if (query) reply(trigWhen) else trigWhen = arg.uppercase().let { a ->
+                listOf("ANY", "LESS", "GRE", "INS", "OUTS").firstOrNull { a.startsWith(it.take(3)) } ?: trigWhen
+            }
+            "TRIG:TIME:LOW" -> if (query) reply(num(trigTimeLow)) else dArg()?.let { trigTimeLow = it }
+            "TRIG:TIME:UPP" -> if (query) reply(num(trigTimeHigh)) else dArg()?.let { trigTimeHigh = it }
+            "TRIG:LEV:LOW" -> if (query) reply(num(trigLevelLow)) else dArg()?.let { trigLevelLow = it }
+            "TRIG:LEV:HIGH" -> if (query) reply(num(trigLevelHigh)) else dArg()?.let { trigLevelHigh = it }
+            "TRIG:POL" -> if (query) reply(if (trigRising) "POS" else "NEG") else trigRising = !arg.uppercase().startsWith("NEG")
+            "TRIG:VID:STAN" -> if (query) reply(vidStandard) else vidStandard = if (arg.uppercase().startsWith("NTSC")) "NTSC" else "PAL"
+            "TRIG:VID:SYNC" -> if (query) reply(vidSync) else vidSync = arg.uppercase().let { a ->
+                listOf("FIEL", "ODD", "EVEN", "ALIN", "LINE").firstOrNull { a.startsWith(it) } ?: vidSync
+            }
+            "TRIG:VID:LINE" -> if (query) reply(vidLine.toString()) else arg.toIntOrNull()?.let { vidLine = it }
             "ACQ:MDEP" -> if (query) reply(recordN.toString()) else dArg()?.let { memDepth = it.toInt().coerceIn(1024, 65536) }
             "ACQ:ROLL" -> if (query) reply(if (rollAllowed) "1" else "0") else rollAllowed = bArg() ?: rollAllowed
             "ACQ:INT" -> if (query) reply("0")
@@ -422,7 +452,7 @@ class DemoInstrument(
                     if (trigRising) "POS" else "NEG", num(trigLevel), if (noiseReject) "1" else "0", num(triggerPos),
                     recordN.toString(), if (rollAllowed) "1" else "0", "0",
                     *channelFields(1), *channelFields(2),
-                    "EDGE", "ANY", num(1e-6), num(1e-3), num(trigLevel), num(trigLevel),
+                    trigMode, trigWhen, num(trigTimeLow), num(trigTimeHigh), num(trigLevelLow), num(trigLevelHigh),
                 ).joinToString("|"),
             )
             "ACQ:STAT" -> {

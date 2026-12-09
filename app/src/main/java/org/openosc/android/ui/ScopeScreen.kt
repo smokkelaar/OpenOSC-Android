@@ -420,9 +420,51 @@ private fun TriggerPanel(vm: AppViewModel, s: ScopeSettings?, st: ScopeStatus?, 
     val set = s ?: return
     val src = set.triggerSource
     val scale = set.channel(src).scale
+    val mode = set.triggerMode.uppercase()
     Panel("Trigger", onClose) {
+        ChoiceRow("Type", TRIGGER_TYPES.keys.toList(), TRIGGER_TYPES.keys.firstOrNull { mode.startsWith(it) } ?: "EDGE", { TRIGGER_TYPES[it] ?: it }, Palette.trigger) { e.setTriggerMode(it) }
         ChoiceRow("Source", listOf(1, 2), src, { "CH$it" }, Palette.channel(src)) { e.setTriggerSource(it) }
-        ChoiceRow("Slope", listOf(true, false), set.triggerRising, { if (it) "Rising ↑" else "Falling ↓" }, Palette.trigger) { e.setTriggerSlope(it) }
+        if (mode.startsWith("EDGE")) {
+            ChoiceRow("Slope", listOf(true, false), set.triggerRising, { if (it) "Rising ↑" else "Falling ↓" }, Palette.trigger) { e.setTriggerSlope(it) }
+        } else {
+            ChoiceRow("Polarity", listOf(true, false), set.triggerRising, { if (it) "Positive" else "Negative" }, Palette.trigger) { e.setTriggerPolarity(it) }
+        }
+        if (mode.startsWith("PULS") || mode.startsWith("RUNT") || mode.startsWith("SLOP")) {
+            val whens = if (mode.startsWith("RUNT")) listOf("ANY", "LESS", "GRE", "INS", "OUTS") else listOf("LESS", "GRE", "INS", "OUTS")
+            val w = set.triggerWhen?.uppercase()?.let { cur -> whens.firstOrNull { cur.startsWith(it.take(3)) } } ?: whens.first()
+            ChoiceRow(if (mode.startsWith("SLOP")) "Transition time" else "Width", whens, w, { WHEN_LABELS[it] ?: it }, Palette.trigger) { e.setTriggerWhen(it) }
+            val low = set.triggerTimeLow ?: 1e-6
+            val high = set.triggerTimeHigh ?: 1e-3
+            if (w == "GRE" || w == "INS" || w == "OUTS") {
+                Stepper("Lower limit", Units.format(low, "s"), Palette.trigger, { e.setTriggerTimeLow(Units.step125(low, -1).coerceAtLeast(1e-9)) }, { e.setTriggerTimeLow(Units.step125(low, +1).coerceAtMost(1.0)) })
+            }
+            if (w == "LESS" || w == "INS" || w == "OUTS") {
+                Stepper("Upper limit", Units.format(high, "s"), Palette.trigger, { e.setTriggerTimeHigh(Units.step125(high, -1).coerceAtLeast(1e-9)) }, { e.setTriggerTimeHigh(Units.step125(high, +1).coerceAtMost(1.0)) })
+            }
+            if (mode.startsWith("PULS")) {
+                p?.measurements?.get(src)?.let { m ->
+                    val width = if (set.triggerRising) m[Measurement.POS_WIDTH] else m[Measurement.NEG_WIDTH]
+                    if (width != null) Text("Current pulses on CH$src are about ${Units.format(width, "s")} wide.", color = Palette.textDim, fontSize = 12.sp)
+                }
+            }
+        }
+        if (mode.startsWith("RUNT") || mode.startsWith("SLOP")) {
+            val lo = set.triggerLevelLow ?: 0.0
+            val hi = set.triggerLevelHigh ?: scale
+            Stepper("Low level", Units.format(lo, "V"), Palette.trigger, { e.setTriggerLevelLow(lo - scale / 5) }, { e.setTriggerLevelLow(lo + scale / 5) })
+            Stepper("High level", Units.format(hi, "V"), Palette.trigger, { e.setTriggerLevelHigh(hi - scale / 5) }, { e.setTriggerLevelHigh(hi + scale / 5) }) {
+                SmallButton("10/90") {
+                    val m = p?.measurements?.get(src)
+                    val top = m?.get(Measurement.TOP)
+                    val base = m?.get(Measurement.BASE)
+                    if (top != null && base != null) {
+                        e.setTriggerLevelLow(base + 0.1 * (top - base))
+                        e.setTriggerLevelHigh(base + 0.9 * (top - base))
+                    }
+                }
+            }
+        }
+        if (mode.startsWith("VID")) VideoTrigger(e)
         ChoiceRow("Mode", Sweep.entries.toList(), st?.sweep ?: Sweep.AUTO, { it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }, Palette.trigger) { e.setSweep(it) }
         Stepper("Level", Units.format(set.triggerLevel, "V"), Palette.trigger, {
             e.setTriggerLevel((set.triggerLevel ?: 0.0) - scale / 5)
@@ -724,4 +766,44 @@ private fun CapturePanel(vm: AppViewModel, onClose: () -> Unit) {
             ActionButton("Reset counts") { vm.resetMask() }
         }
     }
+}
+
+private val TRIGGER_TYPES = linkedMapOf("EDGE" to "Edge", "PULS" to "Pulse width", "RUNT" to "Runt", "SLOP" to "Rise/fall", "VID" to "Video")
+private val WHEN_LABELS = mapOf("ANY" to "Any", "LESS" to "Shorter", "GRE" to "Longer", "INS" to "Between", "OUTS" to "Outside")
+
+@Composable
+private fun VideoTrigger(e: ScopeEngine) {
+    var standard by remember { mutableStateOf("PAL") }
+    var sync by remember { mutableStateOf("FIEL") }
+    var line by remember { mutableStateOf(1) }
+    LaunchedEffect(e) {
+        e.query("TRIG:VID:STAN?") { r -> r?.trim()?.uppercase()?.let { standard = if (it.startsWith("NTSC")) "NTSC" else "PAL" } }
+        e.query("TRIG:VID:SYNC?") { r -> r?.trim()?.uppercase()?.let { sync = it } }
+        e.query("TRIG:VID:LINE?") { r -> r?.trim()?.toIntOrNull()?.let { line = it } }
+    }
+    ChoiceRow("Standard", listOf("PAL", "NTSC"), standard, { if (it == "PAL") "PAL/SECAM" else it }, Palette.trigger) {
+        standard = it
+        e.command("TRIG:VID:STAN $it")
+    }
+    val syncs = linkedMapOf("FIEL" to "Any field", "ODD" to "Field 1", "EVEN" to "Field 2", "ALIN" to "Any line", "LINE" to "Line")
+    ChoiceRow("Sync on", syncs.keys.toList(), syncs.keys.firstOrNull { sync.startsWith(it) } ?: "FIEL", { syncs[it] ?: it }, Palette.trigger) {
+        sync = it
+        e.command("TRIG:VID:SYNC $it")
+    }
+    if (sync.startsWith("LINE")) {
+        val max = if (standard == "NTSC") 525 else 625
+        Stepper("Line", line.toString(), Palette.trigger, {
+            line = (line - 1).coerceAtLeast(1)
+            e.command("TRIG:VID:LINE $line")
+        }, {
+            line = (line + 1).coerceAtMost(max)
+            e.command("TRIG:VID:LINE $line")
+        }) {
+            SmallButton("+10") {
+                line = (line + 10).coerceAtMost(max)
+                e.command("TRIG:VID:LINE $line")
+            }
+        }
+    }
+    Text("Set the polarity to the sync pulses (negative for normal video) and the level halfway between sync tip and blanking.", color = Palette.textDim, fontSize = 12.sp)
 }

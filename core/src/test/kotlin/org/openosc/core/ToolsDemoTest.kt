@@ -109,4 +109,17 @@ class ToolsDemoTest {
         assertEquals("ON", SettingsBackup.scpiValue("true"))
         assertEquals("\"a\"\"b\"", SettingsBackup.scpiValue("\"a\\\"b\""))
     }
+
+    @Test
+    fun qualifiedTriggerSettingsRoundTrip() = runBlocking<Unit> {
+        val s = ScpiSession(DemoInstrument())
+        s.commands(listOf("TRIG:MODE PULS", "TRIG:WHEN LESS", "TRIG:TIME:UPP 50us", "TRIG:LEV:HIGH 3.0"))
+        val set = assertNotNull(org.openosc.core.proto.Parsers.parseSettings(s.query("ACQ:SETT?")!!))
+        assertEquals("PULS", set.triggerMode)
+        assertEquals("LESS", set.triggerWhen)
+        assertEquals(50e-6, set.triggerTimeHigh!!, 1e-12)
+        assertEquals(3.0, set.triggerLevelHigh!!, 1e-9)
+        s.command("TRIG:MODE BOGUS")
+        assertEquals(1, s.readErrors().size)
+    }
 }
