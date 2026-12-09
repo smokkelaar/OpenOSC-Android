@@ -27,7 +27,10 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Mask test against REF: every frame is checked, with a beep and a stop on the first failure.
 - Follow one measurement over time (trend with min/max/mean/σ).
 - XY mode, single-phase power analysis (P, S, Q, power factor, phase) with current-clamp ratios.
-- Save a picture of the plot as PNG; landscape layout with the controls beside the plot.
+- Eye diagram of serial signals: two-bit slices on a clock recovered from the edges, with
+  persistence, eye height and width and the edge jitter.
+- Save or share a picture of the plot, with a footer listing the settings, measurements and
+  signal guess; landscape layout with the controls beside the plot.
 - Cursors in time and voltage, with absolute values, Δ and 1/Δt.
 - A signal guess with hints (sine, square, PWM, noise, clipping, …).
 - Guided checks: one tap sets the scope up and every frame gets a plain verdict:
