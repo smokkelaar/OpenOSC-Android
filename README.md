@@ -37,10 +37,18 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   automatically (beep, vibration and spoken value) so you can keep your eyes on the probes.
 - Continuity alert with beep and vibration on the phone.
 - Logger with the phone's clock, exported as CSV. Keeps running while you use the other tabs.
+- Thermocouple type (B, E, J, K, N, R, S, T) for the temperature function.
 - Optional DMM reading on top of the scope (parallel mode).
 
 **Generator**
-- Waveform, frequency (1-2-5 steps, ±1 % or typed like `1.5k`), amplitude (ZT706S), duty, output.
+- Waveform, frequency (1-2-5 steps, ±1 % or typed like `1.5k`), amplitude (ZT706S) or the
+  output level presets (ZT703S), duty, output.
+- Arbitrary waveforms: a library (harmonics, sinc, ECG-like heartbeat, damped sine, staircase,
+  noise, …), drawing one period with a finger, or taking a period of what the scope shows
+  and playing it back on the generator.
+- Component tester: the generator drives the part through a sense resistor, both channels
+  watch it, and the phone draws the V–I curve and names the part with its value (resistor,
+  capacitor with series R, coil, diode or LED with its forward voltage).
 - A frequency sweep driven by the phone (log or linear, single or repeating) to look at
   filters, speakers and resonances on the scope.
 
@@ -60,7 +68,8 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - SCPI console with an optional traffic trace.
 
 **Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
-files and settings), so the whole app can be tried without a meter.
+files, settings and parts on the component tester), so the whole app can be tried without
+a meter.
 
 ## Connecting
 
