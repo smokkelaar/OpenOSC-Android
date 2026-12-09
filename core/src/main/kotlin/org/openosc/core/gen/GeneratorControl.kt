@@ -12,7 +12,7 @@ import org.openosc.core.scpi.ScpiSession
 
 enum class GenShape(val scpi: String, val label: String) {
     SINE("SIN", "Sine"), SQUARE("SQU", "Square"), TRIANGLE("TRI", "Triangle"),
-    HALF("HALF", "Half sine"), POSITIVE("POS", "Positive"), RAMP("RAMP", "Ramp");
+    HALF("HALF", "Half sine"), POSITIVE("POS", "Positive"), RAMP("RAMP", "Ramp"), ARB("ARB", "Arbitrary");
 
     companion object {
         fun parse(s: String?): GenShape? = entries.firstOrNull { it.scpi == s?.trim()?.uppercase() }
@@ -52,6 +52,34 @@ class GeneratorControl(private val session: ScpiSession, private val scope: Coro
     fun setDuty(pct: Double) = set({ it.copy(duty = pct) }, "SOUR:PULS:DCYC ${Units.scpi(pct)}")
 
     fun setOutput(on: Boolean) = set({ it.copy(output = on) }, "OUTP ${if (on) "ON" else "OFF"}")
+
+    private val _arbMessage = MutableStateFlow<String?>(null)
+
+    /** The outcome of the last arbitrary waveform upload. */
+    val arbMessage: StateFlow<String?> = _arbMessage
+
+    /**
+     * Loads [codes] (0–4095 each) as the arbitrary waveform and plays it at [frequency]
+     * (repetitions per second). The output is switched off for the upload and back on when
+     * it was on, or when [play] asks for it.
+     */
+    fun loadArb(codes: IntArray, frequency: Double, play: Boolean = true) {
+        scope.launch {
+            val wasOn = _state.value.output
+            _arbMessage.value = "Uploading ${codes.size} points…"
+            val errs = session.commandBlock("SOUR:ARB:DATA", Arb.payload(codes), before = listOf("OUTP OFF"))
+            if (errs.isNotEmpty()) {
+                _arbMessage.value = "Not loaded: ${errs.first()}"
+                if (wasOn) session.command("OUTP ON")
+                refresh()
+                return@launch
+            }
+            val more = session.commandResult("SOUR:FUNC ARB") + session.commandResult("SOUR:FREQ ${Units.scpi(frequency)}")
+            if (wasOn || play) session.command("OUTP ON", checkError = true)
+            _arbMessage.value = if (more.isEmpty()) "Playing ${codes.size} points at ${Units.format(frequency, "Hz", 4)}" else "Loaded, but: ${more.first()}"
+            refresh()
+        }
+    }
 
     private var sweepJob: Job? = null
     private val _sweep = MutableStateFlow<SweepProgress?>(null)

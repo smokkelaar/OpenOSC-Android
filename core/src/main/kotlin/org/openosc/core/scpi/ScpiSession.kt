@@ -113,6 +113,31 @@ class ScpiSession(private val transport: Transport) {
         out
     }
 
+    /**
+     * Sends a command with a definite-length binary block argument (`HEADER #<d><len><bytes>`),
+     * optionally preceded by set-style commands, and returns the errors it queued.
+     */
+    suspend fun commandBlock(header: String, payload: ByteArray, before: List<String> = emptyList()): List<String> = mutex.withLock {
+        prepare()
+        if (before.isNotEmpty()) send(before)
+        val len = payload.size.toString()
+        val head = "$header #${len.length}$len".toByteArray(Charsets.ISO_8859_1)
+        val msg = ByteArray(head.size + payload.size + 1)
+        System.arraycopy(head, 0, msg, 0, head.size)
+        System.arraycopy(payload, 0, msg, head.size, payload.size)
+        msg[msg.size - 1] = '\n'.code.toByte()
+        if (traceTraffic) _log.tryEmit("-> $header #${len.length}$len <${payload.size} bytes>")
+        transport.write(msg)
+        val out = mutableListOf<String>()
+        repeat(8) {
+            send(listOf("SYST:ERR?"))
+            val line = (receive("SYST:ERR?", 10_000) as? Reply.Text)?.line?.trim() ?: return@withLock out
+            if (line.startsWith("0") || line.startsWith("+0")) return@withLock out
+            out += line
+        }
+        out
+    }
+
     /** Sends a set-style command and returns the errors it queued (empty when it was accepted). */
     suspend fun commandResult(cmd: String): List<String> = mutex.withLock {
         prepare()

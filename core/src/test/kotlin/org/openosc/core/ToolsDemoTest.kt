@@ -122,4 +122,33 @@ class ToolsDemoTest {
         s.command("TRIG:MODE BOGUS")
         assertEquals(1, s.readErrors().size)
     }
+
+    @Test
+    fun arbitraryWaveformUpload() = runBlocking<Unit> {
+        val s = ScpiSession(DemoInstrument())
+        // A table whose bytes include LF (10) and '#' must survive the line parser.
+        val codes = IntArray(256) { (it * 16 + 10).coerceAtMost(4095) }
+        assertTrue(s.commandBlock("SOUR:ARB:DATA", org.openosc.core.gen.Arb.payload(codes)).isEmpty())
+        assertEquals("256", s.query("SOUR:ARB:POIN?"))
+        val back = assertNotNull(s.queryBlock("SOUR:ARB:DATA?", 2000))
+        assertEquals(512, back.size)
+        assertEquals(10, back[0].toInt())
+        assertTrue(s.query("*IDN?")!!.startsWith("OpenOSC")) // the link is still in step
+        val bad = s.commandBlock("SOUR:ARB:DATA", org.openosc.core.gen.Arb.payload(IntArray(4) { 5000 }))
+        assertEquals(1, bad.size)
+        assertTrue(bad[0].startsWith("-222"))
+    }
+
+    @Test
+    fun arbShapesAndCapture() {
+        val sh = org.openosc.core.gen.Arb.shape(org.openosc.core.gen.ArbShape.HEARTBEAT, 1024)
+        val codes = org.openosc.core.gen.Arb.toCodes(sh)
+        assertEquals(0, codes.min())
+        assertEquals(4095, codes.max())
+        val dt = 1e-5
+        val wave = FloatArray(1000) { kotlin.math.sin(2 * Math.PI * it * dt * 1000).toFloat() } // 1 kHz, 100 samples a period
+        val period = org.openosc.core.gen.Arb.onePeriod(wave, dt, 1e-3)
+        assertEquals(100, period.size)
+        assertEquals(255, org.openosc.core.gen.Arb.resample(period, 255).size)
+    }
 }

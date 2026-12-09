@@ -82,7 +82,8 @@ fun GeneratorScreen(vm: AppViewModel) {
             }
         }
 
-        ChoiceRow("Waveform", GenShape.entries, st.shape, { it.label }) { g.setShape(it) }
+        ChoiceRow("Waveform", GenShape.entries.filter { it != GenShape.ARB }, st.shape, { it.label }) { g.setShape(it) }
+        if (st.shape == GenShape.ARB) Text("Playing the arbitrary waveform loaded below.", color = Palette.textDim, fontSize = 12.sp)
 
         SectionTitle("Frequency")
         Stepper("1-2-5", Units.format(st.frequency, "Hz", 4), Palette.accent, onMinus = { g.setFrequency(Units.step125(st.frequency, -1).coerceAtLeast(0.1)) }, onPlus = { g.setFrequency(Units.step125(st.frequency, +1)) })
@@ -114,6 +115,9 @@ fun GeneratorScreen(vm: AppViewModel) {
             val duty = st.duty ?: 50.0
             Stepper("Duty cycle", "%.0f %%".format(duty), onMinus = { g.setDuty((duty - 5).coerceAtLeast(1.0)) }, onPlus = { g.setDuty((duty + 5).coerceAtMost(99.0)) })
         }
+
+        SectionTitle("Arbitrary waveform")
+        ArbEditor(vm, g, model)
 
         SectionTitle("Frequency sweep from the phone")
         Text(

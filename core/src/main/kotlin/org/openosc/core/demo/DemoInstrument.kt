@@ -78,6 +78,8 @@ class DemoInstrument(
     private var genAmplitude = 3.3
     private var genDuty = 50.0
     private var genOn = false
+    private var arbCodes = IntArray(0)
+    private var arbRate = 1000.0
 
     val signalFrequency1 = 1000.0
     val signalFrequency2 = 5000.0
@@ -86,16 +88,47 @@ class DemoInstrument(
 
     // ---------------------------------------------------------------- transport
 
+    // Definite-length block arguments (#<d><len><bytes>) arrive in the middle of a line.
+    private var blockDigits = -1
+    private var blockLenText = StringBuilder()
+    private var blockRemaining = 0
+    private var blockOut = ByteArrayOutputStream()
+    private var lastBlock: ByteArray? = null
+    private var expectDigitCount = false
+
     override suspend fun write(data: ByteArray) {
         if (closed) throw java.io.IOException("closed")
         for (b in data) {
             val c = (b.toInt() and 0xFF).toChar()
-            if (c == '\n') {
-                val line = lineBuf.toString().trim()
-                lineBuf.setLength(0)
-                if (line.isNotEmpty()) for (part in line.split(';')) handle(part.trim())
-            } else if (c != '\r') {
-                lineBuf.append(c)
+            when {
+                blockRemaining > 0 -> {
+                    blockOut.write(b.toInt())
+                    if (--blockRemaining == 0) lastBlock = blockOut.toByteArray()
+                }
+                expectDigitCount -> {
+                    expectDigitCount = false
+                    blockDigits = c.digitToIntOrNull() ?: 0
+                    blockLenText.setLength(0)
+                    if (blockDigits == 0) lineBuf.append("#0")
+                }
+                blockDigits > 0 -> {
+                    blockLenText.append(c)
+                    if (blockLenText.length == blockDigits) {
+                        blockDigits = -1
+                        blockRemaining = blockLenText.toString().toIntOrNull() ?: 0
+                        blockOut = ByteArrayOutputStream()
+                        if (blockRemaining == 0) lastBlock = ByteArray(0)
+                        lineBuf.append("#BLOCK")
+                    }
+                }
+                c == '#' && lineBuf.endsWith(" ") -> expectDigitCount = true
+                c == '\n' -> {
+                    val line = lineBuf.toString().trim()
+                    lineBuf.setLength(0)
+                    if (line.isNotEmpty()) for (part in line.split(';')) handle(part.trim())
+                    lastBlock = null
+                }
+                c != '\r' -> lineBuf.append(c)
             }
         }
     }
@@ -509,6 +542,25 @@ class DemoInstrument(
             "DMM:RANG" -> if (query) reply("1")
             "SYST:DMM:RES" -> reply("0,${num(dmmReading())},0,NAN,0,1,1,0,0,$seq,0")
             "SOUR:FUNC" -> if (query) reply(genShape) else genShape = arg.uppercase().take(3).let { if (it == "POS") "POS" else it }
+            "SOUR:ARB:DATA" -> if (query) {
+                val bb = java.nio.ByteBuffer.allocate(arbCodes.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                arbCodes.forEach { bb.putShort(it.toShort()) }
+                replyBlock(bb.array())
+            } else {
+                val blk = lastBlock
+                if (blk == null) {
+                    error(-104, "Data type error")
+                } else if (blk.size % 2 != 0 || blk.size / 2 !in 2..1024) {
+                    error(-223, "Too much data")
+                } else {
+                    val bb = java.nio.ByteBuffer.wrap(blk).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    val codes = IntArray(blk.size / 2) { bb.short.toInt() }
+                    if (codes.any { it !in 0..4095 }) error(-222, "Data out of range") else arbCodes = codes
+                }
+            }
+            "SOUR:ARB:POIN" -> reply(arbCodes.size.toString())
+            "SOUR:ARB:SOUR" -> reply(if (arbCodes.isEmpty()) "NONE" else "REM")
+            "SOUR:ARB:SRAT" -> if (query) reply(num(arbRate)) else dArg()?.let { arbRate = it }
             "SOUR:FREQ" -> if (query) reply(num(genFreq)) else dArg()?.let { genFreq = it.coerceIn(0.1, 10e6) }
             "SOUR:VOLT" -> if (query) reply(num(genAmplitude)) else dArg()?.let { genAmplitude = it.coerceIn(0.0, 3.3) }
             "SOUR:PULS:DCYC" -> if (query) reply(num(genDuty)) else dArg()?.let { genDuty = it.coerceIn(1.0, 99.0) }
