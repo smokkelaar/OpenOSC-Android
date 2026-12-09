@@ -124,6 +124,9 @@ fun GeneratorScreen(vm: AppViewModel) {
         SectionTitle("Arbitrary waveform")
         ArbEditor(vm, g, model)
 
+        SectionTitle("Component tester")
+        ComponentTester(vm, g)
+
         SectionTitle("Frequency sweep from the phone")
         Text(
             "The phone steps the generator through a range while you watch the response on the scope (filters, speakers, resonances). For a measured gain and phase plot use the Bode tab.",

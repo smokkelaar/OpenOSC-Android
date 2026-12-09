@@ -8,14 +8,19 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
+
+private const val DIODE_STEPS = 2048
 
 /**
  * A simulated ZT703S that speaks the same SCPI subset as OpenOSC firmware, so the whole app
@@ -82,6 +87,11 @@ class DemoInstrument(
     private var levelProfile = "DED"
     private var tcType = "K"
     private var arbRate = 1000.0
+
+    // Component tester simulation (DEMO:PART kind,senseOhms; the app sends it in demo mode only).
+    private var demoPart: String? = null
+    private var demoSense = 1000.0
+    private var diodeTable: DoubleArray? = null
 
     val signalFrequency1 = 1000.0
     val signalFrequency2 = 5000.0
@@ -206,11 +216,66 @@ class DemoInstrument(
         }
     }
 
+    /**
+     * The part on the demo's component tester: the generator (0..3.3 V sine) drives it through
+     * the sense resistor; CH1 sits on the part and CH2 on the generator output.
+     */
+    private fun partAcquire(part: String, n: Int, dt: Double, t0: Double): Array<FloatArray> {
+        val w = 2 * PI * genFreq
+        val r = demoSense
+        val a = FloatArray(n)
+        val b = FloatArray(n)
+        // Steady-state phasor of the part's share of the AC drive, and its DC share.
+        val (mag, ph, dc) = when (part) {
+            "RES" -> Triple(1000.0 / (1000.0 + r), 0.0, 1000.0 / (1000.0 + r))
+            "CAP" -> { // 1 µF
+                val xc = 1 / (w * 1e-6)
+                Triple(xc / hypot(r, xc), -atan2(r, xc), 1.0)
+            }
+            "IND" -> { // 100 mH with a 40 Ω winding
+                val rl = 40.0
+                val xl = w * 0.1
+                Triple(hypot(rl, xl) / hypot(r + rl, xl), atan2(xl, rl) - atan2(xl, r + rl), rl / (r + rl))
+            }
+            else -> Triple(1.0, 0.0, 1.0)
+        }
+        val table = if (part == "DIODE") diodeTable ?: buildDiodeTable(r).also { diodeTable = it } else null
+        for (i in 0 until n) {
+            val t = t0 + i * dt
+            val drive = 1.65 + 1.65 * sin(w * t)
+            val v = if (table != null) lookup(table, drive) else 1.65 * dc + 1.65 * mag * sin(w * t + ph)
+            a[i] = (v + 0.004 * random.nextGaussian()).toFloat()
+            b[i] = (drive + 0.004 * random.nextGaussian()).toFloat()
+        }
+        return arrayOf(a, b)
+    }
+
+    /** A silicon diode (Is 2.5 nA, n·Vt 50 mV) behind [r]: its voltage for drives of −4..4 V. */
+    private fun buildDiodeTable(r: Double): DoubleArray = DoubleArray(DIODE_STEPS + 1) { k ->
+        val vg = -4.0 + 8.0 * k / DIODE_STEPS
+        var lo = min(0.0, vg)
+        var hi = max(0.0, vg)
+        repeat(60) {
+            val mid = (lo + hi) / 2
+            if (mid + r * 2.5e-9 * (exp(mid / 0.05) - 1) > vg) hi = mid else lo = mid
+        }
+        (lo + hi) / 2
+    }
+
+    private fun lookup(table: DoubleArray, vg: Double): Double {
+        val x = ((vg + 4.0) / 8.0 * DIODE_STEPS).coerceIn(0.0, DIODE_STEPS - 1e-9)
+        val k = x.toInt()
+        val f = x - k
+        return table[k] * (1 - f) + table[k + 1] * f
+    }
+
     /** One new acquisition in volts for both channels, aligned on the trigger at t = 0. */
     private fun acquire(): Array<FloatArray> {
         val n = recordN
         val dt = sampleInterval()
         val t0 = recordStart()
+        val part = demoPart
+        if (part != null && genOn) return partAcquire(part, n, dt, t0)
         val wall = clock() / 1e9
         val jitter = random.nextDouble(-0.3, 0.3) * dt
         // Phase that puts the trigger source's crossing of the level at t = 0.
@@ -561,6 +626,12 @@ class DemoInstrument(
                 }
             }
             "SOUR:ARB:POIN" -> reply(arbCodes.size.toString())
+            "DEMO:PART" -> if (query) reply(demoPart ?: "OFF") else {
+                val parts = arg.split(',').map { it.trim().uppercase() }
+                demoPart = parts[0].takeIf { it in listOf("RES", "CAP", "IND", "DIODE") }
+                parts.getOrNull(1)?.toDoubleOrNull()?.takeIf { it > 0 }?.let { demoSense = it }
+                diodeTable = null
+            }
             "SOUR:LEV:PROF" -> if (query) reply(levelProfile) else levelProfile = arg.uppercase().take(4).let { if (it == "DEDI") "DED" else it }
             "SYST:DMM:TEMP:TYPE" -> if (query) reply(tcType) else arg.trim().uppercase().let { t ->
                 if (t.length == 1 && t[0] in "BEJKNRST") tcType = t else error(-224, "Illegal parameter value")

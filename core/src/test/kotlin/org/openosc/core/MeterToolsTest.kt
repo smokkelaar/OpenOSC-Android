@@ -232,3 +232,92 @@ class SoftDecodersTest {
         assertEquals("RPT", items[2].label())
     }
 }
+
+class CurveTracerTest {
+    private val fs = 100_000.0
+    private val f = 100.0
+    private val n = 4000 // 4 periods
+
+    private fun drive(k: Int) = 2.0 * kotlin.math.sin(2 * Math.PI * f * k / fs)
+
+    @Test
+    fun resistorAndCapacitor() {
+        // 1 kΩ part with a 1 kΩ sense resistor: half the drive across each.
+        val v = FloatArray(n) { (drive(it) / 2).toFloat() }
+        val r = org.openosc.core.analysis.CurveTracer.analyze(v, v.copyOf(), 1 / fs, f, 1000.0)!!
+        assertEquals(org.openosc.core.analysis.ComponentKind.RESISTOR, r.kind)
+        assertEquals(1000.0, r.resistance!!, 5.0)
+        // 1 µF at 100 Hz: Xc = 1591.5 Ω; the current leads the voltage by 90°.
+        val xc = 1 / (2 * Math.PI * f * 1e-6)
+        val iAmp = 1e-3
+        val vc = FloatArray(n) { (iAmp * xc * kotlin.math.sin(2 * Math.PI * f * it / fs)).toFloat() }
+        val vs = FloatArray(n) { (iAmp * 1000.0 * kotlin.math.cos(2 * Math.PI * f * it / fs)).toFloat() }
+        val c = org.openosc.core.analysis.CurveTracer.analyze(vc, vs, 1 / fs, f, 1000.0)!!
+        assertEquals(org.openosc.core.analysis.ComponentKind.CAPACITOR, c.kind)
+        assertEquals(1e-6, c.capacitance!!, 2e-8)
+    }
+
+    @Test
+    fun diodeAndOpen() {
+        // An ideal-ish diode: conducts above 0.6 V.
+        val v = FloatArray(n)
+        val vs = FloatArray(n)
+        for (k in 0 until n) {
+            val d = drive(k)
+            if (d > 0.6) {
+                v[k] = 0.6f
+                vs[k] = (d - 0.6).toFloat()
+            } else {
+                v[k] = d.toFloat()
+                vs[k] = 0f
+            }
+        }
+        val r = org.openosc.core.analysis.CurveTracer.analyze(v, vs, 1 / fs, f, 1000.0)!!
+        assertEquals(org.openosc.core.analysis.ComponentKind.DIODE, r.kind)
+        assertEquals(0.6, r.forwardVoltage!!, 0.05)
+        val open = org.openosc.core.analysis.CurveTracer.analyze(FloatArray(n) { drive(it).toFloat() }, FloatArray(n), 1 / fs, f, 1000.0)!!
+        assertEquals(org.openosc.core.analysis.ComponentKind.OPEN, open.kind)
+    }
+}
+
+class ComponentTesterDemoTest {
+    private fun measure(part: String, sense: Double, freq: Double = 100.0): org.openosc.core.analysis.ComponentReport = kotlinx.coroutines.runBlocking {
+        val s = org.openosc.core.scpi.ScpiSession(org.openosc.core.demo.DemoInstrument())
+        s.commands(listOf("TIM:SCAL 0.005", "SOUR:FUNC SIN", "SOUR:FREQ $freq", "OUTP ON", "DEMO:PART $part,$sense", "WAV:STAR 1", "WAV:STOP 8000", "WAV:POIN 0"))
+        val block = s.queryBlock("WAV:FRAM?", 4000, before = listOf("WAV:SNAP"))!!
+        val f = org.openosc.core.proto.Parsers.parseFrameBlock(block)!!
+        val a = f.trace(1)!!
+        val b = f.trace(2)!!
+        val av = FloatArray(a.count) { a.min[it] }
+        val bv = FloatArray(b.count) { b.min[it] }
+        org.openosc.core.analysis.CurveTracer.analyzeNodes(av, bv, a.dt, freq, sense)!!
+    }
+
+    @Test
+    fun demoPartsAreRecognised() {
+        val r = measure("RES", 1000.0)
+        assertEquals(org.openosc.core.analysis.ComponentKind.RESISTOR, r.kind)
+        assertEquals(1000.0, r.resistance!!, 60.0)
+        val c = measure("CAP", 1000.0)
+        assertEquals(org.openosc.core.analysis.ComponentKind.CAPACITOR, c.kind)
+        assertEquals(1e-6, c.capacitance!!, 0.08e-6)
+        val l = measure("IND", 100.0, freq = 200.0)
+        assertEquals(org.openosc.core.analysis.ComponentKind.INDUCTOR, l.kind, "phase ${l.phaseDeg}")
+        assertEquals(0.1, l.inductance!!, 0.01)
+        val d = measure("DIODE", 1000.0)
+        assertEquals(org.openosc.core.analysis.ComponentKind.DIODE, d.kind, "nonlinearity ${d.nonlinearity}")
+        assertTrue(d.forwardVoltage!! in 0.45..0.75, "vf ${d.forwardVoltage}")
+    }
+
+    @Test
+    fun averagerTakesTheMajority() {
+        val avg = org.openosc.core.analysis.ComponentAverager(5)
+        fun rep(kind: org.openosc.core.analysis.ComponentKind, r: Double) = org.openosc.core.analysis.ComponentReport(kind, r, 0.0, r, null, null, null, 0.0)
+        avg.add(rep(org.openosc.core.analysis.ComponentKind.RESISTOR, 100.0))
+        avg.add(rep(org.openosc.core.analysis.ComponentKind.RESISTOR, 110.0))
+        avg.add(rep(org.openosc.core.analysis.ComponentKind.CAPACITOR, 5.0))
+        val out = avg.add(rep(org.openosc.core.analysis.ComponentKind.RESISTOR, 105.0))
+        assertEquals(org.openosc.core.analysis.ComponentKind.RESISTOR, out.kind)
+        assertEquals(105.0, out.resistance!!, 1e-9)
+    }
+}
