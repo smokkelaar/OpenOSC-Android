@@ -20,7 +20,14 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   overshoot, …) plus CH1→CH2 delay and phase.
 - Math channel: A+B, A−B, A×B (power), A÷B, integrate, derive, invert.
 - FFT with five windows, harmonic markers, THD and SINAD.
-- Protocol decoding of UART (with automatic baud-rate detection), I²C and SPI, drawn as a lane under the trace.
+- Protocol decoding of UART (with automatic baud-rate detection), I²C, SPI, 1-Wire and NEC
+  infrared remotes, drawn as a lane under the trace.
+- Trigger types: edge, pulse width, runt, rise/fall time and video (PAL/NTSC, field or line).
+- History: the last 100 frames stay on the phone, so you can slide back after a glitch.
+- Mask test against REF: every frame is checked, with a beep and a stop on the first failure.
+- Follow one measurement over time (trend with min/max/mean/σ).
+- XY mode, single-phase power analysis (P, S, Q, power factor, phase) with current-clamp ratios.
+- Save a picture of the plot as PNG; landscape layout with the controls beside the plot.
 - Cursors in time and voltage, with absolute values, Δ and 1/Δt.
 - A signal guess with hints (sine, square, PWM, noise, clipping, …).
 
@@ -57,6 +64,9 @@ files and settings), so the whole app can be tried without a meter.
 
 ## Connecting
 
+- **Bluetooth LE**: with the wireless module, turn on Bluetooth LE on the meter and search
+  in the app; Android asks once for the BLE PIN shown on the meter. No cable and no Wi-Fi
+  network, at a lower frame rate.
 - **USB-C**: plug the meter in with an OTG cable. Android asks once for permission; the app
   also opens by itself when the meter is plugged in. The app uses the CDC (virtual COM)
   interface directly, no drivers needed.
