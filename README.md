@@ -30,6 +30,11 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Save a picture of the plot as PNG; landscape layout with the controls beside the plot.
 - Cursors in time and voltage, with absolute values, Δ and 1/Δt.
 - A signal guess with hints (sine, square, PWM, noise, clipping, …).
+- Guided checks: one tap sets the scope up and every frame gets a plain verdict:
+  supply ripple (size and likely source), PWM / RC servo position / PC-fan speed command,
+  crystal or oscillator (ppm deviation, overtone detection), logic levels for 1.8/3.3/5 V
+  families (levels, slow edges, ringing) and switch or relay bounce (count, duration and a
+  debounce time from one capture).
 
 **Multimeter**
 - Big reading, every function, auto range, REL, HOLD, min/max/mean/σ and a trend chart.
@@ -38,6 +43,11 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Continuity alert with beep and vibration on the phone.
 - Logger with the phone's clock, exported as CSV. Keeps running while you use the other tabs.
 - Thermocouple type (B, E, J, K, N, R, S, T) for the temperature function.
+- Parts sorting: enter a nominal value and tolerance; every settled reading gets GOOD, LOW or
+  HIGH by sound, voice and colour, with a running count.
+- Resistors: the nearest E24 and E96 values with the deviation and the colour bands.
+- Battery capacity test: the voltage across a known load (or the current in series) is
+  integrated into mAh and Wh until the cut-off voltage.
 - Optional DMM reading on top of the scope (parallel mode).
 
 **Generator**
@@ -66,6 +76,13 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Settings backup and restore through the firmware's settings paths.
 - Save the frame on screen as CSV, or load any waveform CSV as reference traces.
 - SCPI console with an optional traffic trace.
+
+**Everywhere**
+- Floating window (picture-in-picture): keep the reading or the trace on top while a
+  datasheet or schematic is open, by hand or automatically when you leave the app.
+- Volume keys or a Bluetooth camera-shutter remote as hands-free buttons: run/stop and
+  single on the scope, hold and capture on the meter.
+- Share pictures and CSV files straight to chat, mail or Drive.
 
 **Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
 files, settings and parts on the component tester), so the whole app can be tried without
