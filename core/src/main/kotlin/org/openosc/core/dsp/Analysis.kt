@@ -26,7 +26,15 @@ enum class MathOperation(val code: Int, val label: String, val binary: Boolean) 
     INTEGRATE(4, "∫ CH1", false), DERIVE(5, "d/dt CH1", false), INVERT(6, "−CH1", false),
 }
 
-enum class DecodedKind { DATA, START, STOP, ADDRESS, RESTART }
+enum class DecodedKind {
+    DATA, START, STOP, ADDRESS, RESTART,
+
+    /** 1-Wire reset and presence pulses. */
+    RESET, PRESENCE,
+
+    /** An infrared remote's device address and its repeat code. */
+    DEVICE, REPEAT,
+}
 
 data class DecodedItem(
     val tStart: Double,
@@ -44,6 +52,10 @@ data class DecodedItem(
         DecodedKind.STOP -> "P"
         DecodedKind.RESTART -> "Sr"
         DecodedKind.ADDRESS -> "@" + "%02X".format(value) + if (read) " R" else " W"
+        DecodedKind.RESET -> "RST"
+        DecodedKind.PRESENCE -> if (nack) "no device" else "PRES"
+        DecodedKind.DEVICE -> "@" + "%02X".format(value)
+        DecodedKind.REPEAT -> "RPT"
         DecodedKind.DATA -> when {
             isBreak -> "BRK"
             hex -> "%02X".format(value)

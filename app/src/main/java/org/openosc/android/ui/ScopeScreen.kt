@@ -555,11 +555,13 @@ private fun DecodePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Uni
     val processing by vm.processing.collectAsState()
     val cfg = processing.decoder
     Panel("Protocol decoder (on the phone)", onClose) {
-        val kinds = listOf("Off", "UART", "I²C", "SPI")
+        val kinds = listOf("Off", "UART", "I²C", "SPI", "1-Wire", "IR (NEC)")
         val current = when (cfg) {
             is DecoderConfig.Uart -> "UART"
             is DecoderConfig.I2c -> "I²C"
             is DecoderConfig.Spi -> "SPI"
+            is DecoderConfig.OneWire -> "1-Wire"
+            is DecoderConfig.NecIr -> "IR (NEC)"
             null -> "Off"
         }
         ChoiceRow(null, kinds, current, { it }, Palette.ok) { k ->
@@ -569,6 +571,8 @@ private fun DecodePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Uni
                         "UART" -> DecoderConfig.Uart()
                         "I²C" -> DecoderConfig.I2c()
                         "SPI" -> DecoderConfig.Spi()
+                        "1-Wire" -> DecoderConfig.OneWire()
+                        "IR (NEC)" -> DecoderConfig.NecIr()
                         else -> null
                     },
                 )
@@ -596,6 +600,15 @@ private fun DecodePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Uni
                 ChoiceRow("Mode", listOf(0, 1, 2, 3), cfg.cpol * 2 + cfg.cpha, { "Mode $it" }, Palette.ok) { m -> vm.updateProcessing { it.copy(decoder = cfg.copy(cpol = m / 2, cpha = m % 2)) } }
                 ChoiceRow("Word", listOf(8, 16), cfg.bits, { "$it bit" }, Palette.ok) { b -> vm.updateProcessing { it.copy(decoder = cfg.copy(bits = b)) } }
                 SwitchRow("MSB first", cfg.msbFirst) { v -> vm.updateProcessing { it.copy(decoder = cfg.copy(msbFirst = v)) } }
+            }
+            is DecoderConfig.OneWire -> {
+                ChoiceRow("Channel", listOf(1, 2), cfg.channel, { "CH$it" }, Palette.channel(cfg.channel)) { c -> vm.updateProcessing { it.copy(decoder = cfg.copy(channel = c)) } }
+                Text("Standard speed. Use about 50–200 µs/div and enough points that a sample is shorter than 2 µs.", color = Palette.textDim, fontSize = 12.sp)
+            }
+            is DecoderConfig.NecIr -> {
+                ChoiceRow("Channel", listOf(1, 2), cfg.channel, { "CH$it" }, Palette.channel(cfg.channel)) { c -> vm.updateProcessing { it.copy(decoder = cfg.copy(channel = c)) } }
+                SwitchRow("Receiver output (active low)", cfg.activeLow) { v -> vm.updateProcessing { it.copy(decoder = cfg.copy(activeLow = v)) } }
+                Text("Probe the output of an IR receiver module (TSOP and similar). One code takes about 70 ms: use 10 ms/div and a falling-edge trigger.", color = Palette.textDim, fontSize = 12.sp)
             }
             null -> Unit
         }

@@ -159,3 +159,76 @@ class MaskTestTest {
         assertEquals(600e-6, bad.worstAt!!, 1e-9)
     }
 }
+
+class SoftDecodersTest {
+    /** Builds a line from (level, seconds) segments at [dt]. */
+    private fun line(dt: Double, vararg segs: Pair<Boolean, Double>): FloatArray {
+        val out = ArrayList<Float>()
+        for ((high, s) in segs) repeat((s / dt).toInt()) { out += if (high) 3.3f else 0f }
+        return out.toFloatArray()
+    }
+
+    @Test
+    fun oneWireResetPresenceAndBytes() {
+        val dt = 0.5e-6
+        val segs = ArrayList<Pair<Boolean, Double>>()
+        segs += true to 50e-6
+        segs += false to 500e-6 // reset
+        segs += true to 30e-6
+        segs += false to 120e-6 // presence
+        segs += true to 300e-6
+        fun byte(b: Int) {
+            for (k in 0 until 8) {
+                if (b shr k and 1 == 1) {
+                    segs += false to 6e-6
+                    segs += true to 64e-6
+                } else {
+                    segs += false to 60e-6
+                    segs += true to 10e-6
+                }
+            }
+        }
+        byte(0xCC)
+        byte(0x44)
+        segs += true to 100e-6
+        val v = line(dt, *segs.toTypedArray())
+        val items = org.openosc.core.analysis.SoftDecoders.decodeOneWire(v, 0.0, dt, 1.65f)
+        assertEquals(
+            listOf(org.openosc.core.dsp.DecodedKind.RESET, org.openosc.core.dsp.DecodedKind.PRESENCE, org.openosc.core.dsp.DecodedKind.DATA, org.openosc.core.dsp.DecodedKind.DATA),
+            items.map { it.kind },
+        )
+        assertEquals(listOf(0xCC, 0x44), items.drop(2).map { it.value })
+        assertEquals("PRES", items[1].label())
+    }
+
+    @Test
+    fun necFrameAndRepeat() {
+        val dt = 10e-6
+        val segs = ArrayList<Pair<Boolean, Double>>()
+        segs += true to 2e-3
+        segs += false to 9e-3
+        segs += true to 4.5e-3
+        val address = 0x04
+        val command = 0x08
+        val bits = address or ((address xor 0xFF) shl 8) or (command shl 16) or ((command xor 0xFF) shl 24)
+        for (k in 0 until 32) {
+            segs += false to 0.56e-3
+            segs += true to if (bits ushr k and 1 == 1) 1.69e-3 else 0.56e-3
+        }
+        segs += false to 0.56e-3 // stop burst
+        segs += true to 40e-3
+        segs += false to 9e-3 // repeat
+        segs += true to 2.25e-3
+        segs += false to 0.56e-3
+        segs += true to 5e-3
+        val v = line(dt, *segs.toTypedArray())
+        val items = org.openosc.core.analysis.SoftDecoders.decodeNec(v, 0.0, dt, 1.65f)
+        assertEquals(3, items.size)
+        assertEquals(org.openosc.core.dsp.DecodedKind.DEVICE, items[0].kind)
+        assertEquals(0x04, items[0].value)
+        assertEquals(0x08, items[1].value)
+        assertTrue(!items[1].framingError)
+        assertEquals("@04", items[0].label())
+        assertEquals("RPT", items[2].label())
+    }
+}

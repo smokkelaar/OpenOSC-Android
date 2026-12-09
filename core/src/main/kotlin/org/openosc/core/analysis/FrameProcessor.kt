@@ -29,6 +29,12 @@ sealed class DecoderConfig {
 
     data class I2c(val sclChannel: Int = 1, val sdaChannel: Int = 2, override val threshold: Float? = null) : DecoderConfig()
 
+    /** 1-Wire (DS18B20 and friends) at standard speed on one channel. */
+    data class OneWire(val channel: Int = 1, override val threshold: Float? = null) : DecoderConfig()
+
+    /** NEC infrared remote codes on an IR receiver's output. */
+    data class NecIr(val channel: Int = 1, val activeLow: Boolean = true, override val threshold: Float? = null) : DecoderConfig()
+
     data class Spi(
         val sckChannel: Int = 1,
         val dataChannel: Int = 2,

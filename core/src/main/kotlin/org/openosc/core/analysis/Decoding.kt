@@ -71,6 +71,16 @@ object Decoding {
                 val items = Analysis.decodeI2c(cv, dv, c.t0, c.dt, cfg.threshold ?: Analysis.midLevel(cv), cfg.threshold ?: Analysis.midLevel(dv))
                 return (items ?: emptyList()) to null
             }
+            is DecoderConfig.OneWire -> {
+                val t = traces[cfg.channel] ?: return emptyList<DecodedItem>() to null
+                val v = t.samples()
+                return SoftDecoders.decodeOneWire(v, t.t0, t.dt, cfg.threshold ?: Analysis.midLevel(v)) to null
+            }
+            is DecoderConfig.NecIr -> {
+                val t = traces[cfg.channel] ?: return emptyList<DecodedItem>() to null
+                val v = t.samples()
+                return SoftDecoders.decodeNec(v, t.t0, t.dt, cfg.threshold ?: Analysis.midLevel(v), cfg.activeLow) to null
+            }
             is DecoderConfig.Spi -> {
                 val c = traces[cfg.sckChannel] ?: return emptyList<DecodedItem>() to null
                 val d = traces[cfg.dataChannel] ?: return emptyList<DecodedItem>() to null
