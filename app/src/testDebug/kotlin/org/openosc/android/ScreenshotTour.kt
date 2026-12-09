@@ -119,6 +119,13 @@ class ScreenshotTour {
         tab("METER")
         settle(2500)
         shot("10-meter")
+        vm.assistant.update { it.copy(sort = org.openosc.core.dmm.ToleranceCheck(1.0, 5.0)) }
+        compose.onNodeWithText("Sort parts").performScrollTo()
+        settle(2500)
+        shot("11-meter-sorting")
+        compose.onNodeWithText("Battery capacity test").performScrollTo()
+        settle(500)
+        shot("12-meter-battery")
     }
 
     @Test
@@ -154,5 +161,11 @@ class ScreenshotTour {
         connectDemo()
         tab("TOOLS")
         shot("40-tools")
+        compose.onNodeWithText("Files on the meter").performScrollTo()
+        settle(1500)
+        shot("41-tools-files")
+        compose.onNodeWithText("SCPI console").performScrollTo()
+        settle(500)
+        shot("42-tools-console")
     }
 }

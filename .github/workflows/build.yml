@@ -106,7 +106,7 @@ jobs:
           set -o pipefail
           mkdir -p dist-extra
           RC=0
-          ./gradlew :app:testDebugUnitTest --tests '*ScreenshotTour*' --no-daemon --stacktrace 2>&1 | tee dist-extra/ui-screenshots.log || RC=$?
+          ./gradlew :app:testDebugUnitTest --tests '*ScreenshotTour*' --tests '*PipTour*' --no-daemon --stacktrace 2>&1 | tee dist-extra/ui-screenshots.log || RC=$?
           if ls app/build/screenshots/*.png >/dev/null 2>&1; then
             (cd app/build/screenshots && zip -q "$GITHUB_WORKSPACE/dist-extra/ui-screenshots.zip" *.png)
           fi
