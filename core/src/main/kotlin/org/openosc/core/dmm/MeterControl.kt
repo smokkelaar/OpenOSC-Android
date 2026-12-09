@@ -1,0 +1,95 @@
+package org.openosc.core.dmm
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.openosc.core.proto.Parsers
+import org.openosc.core.scpi.ScpiSession
+
+enum class MeterFunction(val label: String, val unit: String, val configure: String, val names: Set<String>) {
+    VDC("V DC", "V", "DMM:CONF:VOLT:DC", setOf("VOLT", "MVOLT")),
+    VAC("V AC", "V", "DMM:CONF:VOLT:AC", setOf("VOLT AC", "MVOLT AC")),
+    ADC("A DC", "A", "DMM:CONF:CURR:DC", setOf("CURR", "MCURR")),
+    AAC("A AC", "A", "DMM:CONF:CURR:AC", setOf("CURR AC", "MCURR AC")),
+    OHM("Ω", "Ω", "DMM:CONF:RES", setOf("RES")),
+    CONT("Continuity", "Ω", "DMM:CONF:CONT", setOf("CONT")),
+    DIODE("Diode", "V", "DMM:CONF:DIOD", setOf("DIOD")),
+    CAP("Capacitance", "F", "DMM:CONF:CAP", setOf("CAP")),
+    TEMP("Temperature", "°C", "DMM:CONF:TEMP", setOf("TEMP")),
+    ;
+
+    companion object {
+        fun fromName(name: String?): MeterFunction? {
+            val n = name?.trim()?.trim('"')?.uppercase() ?: return null
+            return entries.firstOrNull { n in it.names }
+        }
+    }
+}
+
+data class MeterReading(
+    val function: MeterFunction?,
+    val value: Double?,
+    val overload: Boolean,
+    val atMs: Long = System.currentTimeMillis(),
+)
+
+/**
+ * Multimeter over the same session as the scope. The firmware's parallel mode
+ * (`SYST:PAR ON`) serves the scope, the DMM and the generator together; the `DMM:` prefix
+ * reaches the meter from the scope profile.
+ */
+class MeterControl(private val session: ScpiSession, private val scope: CoroutineScope) {
+    private val _reading = MutableStateFlow<MeterReading?>(null)
+    private val _history = MutableStateFlow<List<Double>>(emptyList())
+    private val _error = MutableStateFlow<String?>(null)
+    val reading: StateFlow<MeterReading?> = _reading
+    val history: StateFlow<List<Double>> = _history
+    val error: StateFlow<String?> = _error
+    private var job: Job? = null
+
+    fun start(intervalMs: Long = 250) {
+        if (job?.isActive == true) return
+        job = scope.launch {
+            try {
+                session.command("SYST:PAR ON", checkError = true)
+                while (isActive) {
+                    val fn = MeterFunction.fromName(session.query("DMM:FUNC?"))
+                    val raw = session.query("DMM:MEAS?")
+                    val v = Parsers.num(raw)
+                    val overload = v != null && v >= 1e9
+                    _reading.value = MeterReading(fn, if (overload) null else v, overload)
+                    if (v != null && !overload) _history.value = (_history.value + v).takeLast(600)
+                    _error.value = if (raw == null) "No reading" else null
+                    delay(intervalMs)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _error.value = e.message
+            }
+        }
+    }
+
+    fun stop() {
+        job?.cancel()
+        job = null
+    }
+
+    fun select(fn: MeterFunction) {
+        _history.value = emptyList()
+        scope.launch { session.command(fn.configure, checkError = true) }
+    }
+
+    fun autoRange() {
+        scope.launch { session.command("DMM:AUTO", checkError = true) }
+    }
+
+    fun range(index: Int) {
+        scope.launch { session.command("DMM:RANG $index", checkError = true) }
+    }
+}

@@ -1,0 +1,558 @@
+package org.openosc.core.demo
+
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
+import org.openosc.core.scpi.Transport
+import java.io.ByteArrayOutputStream
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+
+/**
+ * A simulated ZT703S that speaks the same SCPI subset as OpenOSC firmware, so the whole app
+ * (and the tests) can run without hardware. All data is synthetic: CH1 is a 1 kHz sine with
+ * a little harmonic distortion and noise, CH2 a 5 kHz pulse train with finite edges.
+ */
+class DemoInstrument(
+    private val clock: () -> Long = { System.nanoTime() },
+    private val random: Random = Random(1234),
+) : Transport {
+    override val description: String = "Demo instrument (simulated)"
+
+    private val out = Channel<ByteArray>(Channel.UNLIMITED)
+    private var pending: ByteArray? = null
+    private var pendingAt = 0
+    private val lineBuf = StringBuilder()
+    @Volatile private var closed = false
+
+    // ---------------------------------------------------------------- state
+    private var timeScale = 500e-6
+    private var triggerPos = 50.0
+    private var trigSource = 1
+    private var trigRising = true
+    private var trigLevel = 0.0
+    private var noiseReject = false
+    private var sweep = "AUTO"
+    private var running = true
+    private var singleArmed = false
+    private var rollAllowed = true
+    private var memDepth = 16384
+    private val chOn = booleanArrayOf(true, true)
+    private val chAc = booleanArrayOf(false, false)
+    private val chProbe = doubleArrayOf(1.0, 1.0)
+    private val chScale = doubleArrayOf(1.0, 1.0)
+    private val chOffset = doubleArrayOf(0.0, -2.0)
+    private var wavSource = 1
+    private var wavStart = 1
+    private var wavStop = 16384
+    private var wavPoints = 0
+    private var peakMode = false
+    private var seq = 0L
+    private var ese = 0
+    private val errors = ArrayDeque<String>()
+    private var held: Array<FloatArray>? = null
+    private var parallel = false
+
+    // DMM and generator
+    private var dmmFunction = "VOLT"
+    private var genShape = "SIN"
+    private var genFreq = 1000.0
+    private var genAmplitude = 3.3
+    private var genDuty = 50.0
+    private var genOn = false
+
+    val signalFrequency1 = 1000.0
+    val signalFrequency2 = 5000.0
+
+    // ---------------------------------------------------------------- transport
+
+    override suspend fun write(data: ByteArray) {
+        if (closed) throw java.io.IOException("closed")
+        for (b in data) {
+            val c = (b.toInt() and 0xFF).toChar()
+            if (c == '\n') {
+                val line = lineBuf.toString().trim()
+                lineBuf.setLength(0)
+                if (line.isNotEmpty()) for (part in line.split(';')) handle(part.trim())
+            } else if (c != '\r') {
+                lineBuf.append(c)
+            }
+        }
+    }
+
+    override suspend fun read(buffer: ByteArray): Int {
+        if (closed) return -1
+        var chunk = pending
+        if (chunk == null) {
+            chunk = withTimeoutOrNull(50) { out.receive() } ?: return 0
+            pending = chunk
+            pendingAt = 0
+        }
+        val n = min(buffer.size, chunk.size - pendingAt)
+        System.arraycopy(chunk, pendingAt, buffer, 0, n)
+        pendingAt += n
+        if (pendingAt >= chunk.size) pending = null
+        return n
+    }
+
+    override fun close() {
+        closed = true
+    }
+
+    private fun reply(text: String) {
+        out.trySend((text + "\n").toByteArray(Charsets.ISO_8859_1))
+    }
+
+    private fun replyBlock(payload: ByteArray) {
+        val len = payload.size.toString().padStart(9, '0')
+        val bos = ByteArrayOutputStream(payload.size + 16)
+        bos.write("#9$len".toByteArray(Charsets.ISO_8859_1))
+        bos.write(payload)
+        bos.write('\n'.code)
+        out.trySend(bos.toByteArray())
+    }
+
+    private fun error(code: Int, text: String) {
+        if (errors.size < 16) errors.addLast("$code,\"$text\"")
+    }
+
+    private fun num(v: Double): String = String.format(Locale.ROOT, "%.6E", v)
+
+    // ---------------------------------------------------------------- acquisition model
+
+    private val maxRate = 250e6
+    private val recordN: Int get() = memDepth
+
+    /** Raw sample interval: the record covers at least two screens, at most at the maximum rate. */
+    private fun sampleInterval(): Double = max(1.0 / maxRate, 20.0 * timeScale / recordN)
+
+    private fun recordStart(): Double = -(triggerPos / 100.0) * recordN * sampleInterval()
+
+    private fun yinc(ch: Int) = chScale[ch - 1] * 3.0 / 80.0
+
+    private fun signal(ch: Int, t: Double, phase: Double): Double = when (ch) {
+        1 -> {
+            val w = 2 * PI * signalFrequency1
+            1.0 * sin(w * t + phase) + 0.05 * sin(3 * w * t + 3 * phase) + 0.01 * random.nextGaussian()
+        }
+        else -> {
+            val period = 1.0 / signalFrequency2
+            var x = ((t + phase / (2 * PI) * period) / period) % 1.0
+            if (x < 0) x += 1.0
+            val duty = 0.3
+            val edge = 0.01 // 1 % of the period per edge
+            val v = when {
+                x < edge -> x / edge
+                x < duty -> 1.0
+                x < duty + edge -> 1.0 - (x - duty) / edge
+                else -> 0.0
+            }
+            3.3 * v + 0.015 * random.nextGaussian()
+        }
+    }
+
+    /** One new acquisition in volts for both channels, aligned on the trigger at t = 0. */
+    private fun acquire(): Array<FloatArray> {
+        val n = recordN
+        val dt = sampleInterval()
+        val t0 = recordStart()
+        val wall = clock() / 1e9
+        val jitter = random.nextDouble(-0.3, 0.3) * dt
+        // Phase that puts the trigger source's crossing of the level at t = 0.
+        val phase = DoubleArray(2)
+        if (trigSource == 1) {
+            val a = (trigLevel / 1.0).coerceIn(-0.99, 0.99)
+            phase[0] = if (trigRising) asin(a) else PI - asin(a)
+            phase[1] = (wall * 2 * PI * 0.37) % (2 * PI)
+        } else {
+            phase[1] = 0.0
+            phase[0] = (wall * 2 * PI * 0.21) % (2 * PI)
+        }
+        return Array(2) { c ->
+            val ch = c + 1
+            val ac = chAc[c]
+            FloatArray(n) { i ->
+                val t = t0 + i * dt + jitter
+                var v = signal(ch, t, phase[c])
+                if (ac && ch == 2) v -= 3.3 * 0.3
+                v.toFloat()
+            }
+        }
+    }
+
+    private fun currentRecord(): Array<FloatArray> {
+        val h = held
+        if (!running && h != null && h[0].size == recordN) return h
+        val a = acquire()
+        seq++
+        held = a
+        if (singleArmed || sweep == "SING") {
+            running = false
+            singleArmed = false
+        }
+        return a
+    }
+
+    private fun code(ch: Int, v: Float): Int {
+        val yi = yinc(ch)
+        val yorg = chOffset[ch - 1] / yi
+        return (v / yi + yorg + 128).roundToInt().coerceIn(0, 255)
+    }
+
+    private fun preamble(ch: Int, type: Int, points: Int, xinc: Double, xorig: Double): String {
+        val yi = yinc(ch)
+        return "0,$type,$points,1,${num(xinc)},${num(xorig)},0,${num(yi)},${num(chOffset[ch - 1] / yi)},128"
+    }
+
+    private fun frameBlock(rec: Array<FloatArray>, startIdx: Int, stopIdx: Int, points: Int): ByteArray {
+        val n = recordN
+        val first = (startIdx - 1).coerceIn(0, n - 1)
+        val last = (stopIdx - 1).coerceIn(first, n - 1)
+        val count = last - first + 1
+        val stride = if (points in 1 until count) ceil(count.toDouble() / points).toInt() else 1
+        val peak = peakMode && stride > 1
+        val outN = if (stride > 1) ceil(count.toDouble() / stride).toInt() else count
+        val dt = sampleInterval()
+        val xorig = recordStart() + first * dt
+        val enabled = (1..2).filter { chOn[it - 1] }
+        val head = StringBuilder()
+        head.append("$seq,${enabled.size}\n")
+        for (ch in enabled) head.append("CHAN$ch,${preamble(ch, if (peak) 1 else 0, outN, dt * stride, xorig)}\n")
+        val bos = ByteArrayOutputStream(head.length + outN * 2 * enabled.size)
+        bos.write(head.toString().toByteArray(Charsets.ISO_8859_1))
+        for (ch in enabled) {
+            val v = rec[ch - 1]
+            for (k in 0 until outN) {
+                val a = first + k * stride
+                val b = min(last, a + stride - 1)
+                if (peak) {
+                    var lo = Float.MAX_VALUE
+                    var hi = -Float.MAX_VALUE
+                    for (i in a..b) {
+                        lo = min(lo, v[i])
+                        hi = max(hi, v[i])
+                    }
+                    bos.write(code(ch, lo))
+                    bos.write(code(ch, hi))
+                } else {
+                    bos.write(code(ch, v[a]))
+                }
+            }
+        }
+        return bos.toByteArray()
+    }
+
+    private fun envelopeBlock(rec: Array<FloatArray>, buckets: Int): ByteArray {
+        val n = recordN
+        val b = buckets.coerceIn(100, n)
+        val stride = ceil(n.toDouble() / b).toInt()
+        val outN = ceil(n.toDouble() / stride).toInt()
+        val enabled = (1..2).filter { chOn[it - 1] }
+        val dt = sampleInterval()
+        val head = StringBuilder("$seq,${enabled.size}\n")
+        for (ch in enabled) head.append("CHAN$ch,${preamble(ch, 1, outN, dt * stride, recordStart())}\n")
+        val bos = ByteArrayOutputStream()
+        bos.write(head.toString().toByteArray(Charsets.ISO_8859_1))
+        for (ch in enabled) {
+            val v = rec[ch - 1]
+            for (k in 0 until outN) {
+                val a = k * stride
+                val e = min(n - 1, a + stride - 1)
+                var lo = Float.MAX_VALUE
+                var hi = -Float.MAX_VALUE
+                for (i in a..e) {
+                    lo = min(lo, v[i])
+                    hi = max(hi, v[i])
+                }
+                bos.write(code(ch, lo))
+                bos.write(code(ch, hi))
+            }
+        }
+        return bos.toByteArray()
+    }
+
+    private fun measurements(rec: Array<FloatArray>, ch: Int): String {
+        val v = rec[ch - 1]
+        val first = (wavStart - 1).coerceIn(0, v.size - 1)
+        val last = (wavStop - 1).coerceIn(first, v.size - 1)
+        var lo = Double.MAX_VALUE
+        var hi = -Double.MAX_VALUE
+        var sum = 0.0
+        var sq = 0.0
+        for (i in first..last) {
+            lo = min(lo, v[i].toDouble())
+            hi = max(hi, v[i].toDouble())
+            sum += v[i]
+            sq += v[i].toDouble() * v[i]
+        }
+        val n = (last - first + 1).toDouble()
+        val mean = sum / n
+        val rms = sqrt(sq / n)
+        val f = if (ch == 1) signalFrequency1 else signalFrequency2
+        val duty = if (ch == 1) 50.0 else 30.0
+        return listOf(
+            num(f), num(hi - lo), num(rms), num(1 / f), num(mean), num(lo), num(hi),
+            num(sqrt(max(0.0, sq / n - mean * mean))), num(duty), "NAN", "NAN", num(f), num(hi - lo), num(hi), num(lo), "0", "EDGE",
+        ).joinToString(",")
+    }
+
+    // ---------------------------------------------------------------- command handling
+
+    private fun handle(raw: String) {
+        if (raw.isEmpty()) return
+        val sp = raw.indexOf(' ')
+        val header = (if (sp < 0) raw else raw.substring(0, sp)).uppercase().removePrefix(":")
+        val arg = if (sp < 0) "" else raw.substring(sp + 1).trim()
+        val query = header.endsWith("?")
+        val h = header.removeSuffix("?")
+        fun dArg(): Double? = arg.trim().uppercase().let { a ->
+            val mult = when {
+                a.endsWith("MV") -> 1e-3
+                a.endsWith("US") -> 1e-6
+                a.endsWith("NS") -> 1e-9
+                a.endsWith("MS") -> 1e-3
+                else -> 1.0
+            }
+            a.trimEnd('V', 'S', 'U', 'N', 'M').toDoubleOrNull()?.times(mult)
+        }
+        fun bArg(): Boolean? = when (arg.uppercase()) {
+            "1", "ON" -> true
+            "0", "OFF" -> false
+            else -> null
+        }
+        val chMatch = Regex("^CHAN(\\d)(:.*)$").find(h)
+        if (chMatch != null) {
+            val ch = chMatch.groupValues[1].toInt()
+            if (ch !in 1..2) {
+                error(-114, "Header suffix out of range")
+                if (query) reply("NAN")
+                return
+            }
+            channel(ch, chMatch.groupValues[2].removePrefix(":"), query, ::dArg, ::bArg, arg)
+            return
+        }
+        when (h) {
+            "*IDN" -> reply("OpenOSC,ZT703S (demo),DEMO0001,demo")
+            "*CLS" -> errors.clear()
+            "*RST" -> Unit
+            "*OPC" -> if (query) reply("1")
+            "*ESE" -> if (query) reply(ese.toString()) else ese = arg.toIntOrNull() ?: 0
+            "SYST:ERR" -> reply(errors.removeFirstOrNull() ?: "0,\"No error\"")
+            "SYST:CAP" -> reply(
+                "MODEL=ZT703S,FW=demo,CHAN=2,REC=$memDepth,GEN=DAC,DMM=6000,INTL=SEL,PAR=1," +
+                    "DATA=WAVE;ENV;VIEW;MEAS,CAL=ZERO;GAIN",
+            )
+            "SYST:PAR" -> if (query) reply(if (parallel) "1" else "0") else parallel = bArg() ?: parallel
+            "SYST:REM" -> reply("0")
+            "RUN" -> {
+                running = true
+                singleArmed = false
+                if (sweep == "SING") sweep = "AUTO"
+            }
+            "STOP" -> running = false
+            "SING" -> {
+                running = true
+                singleArmed = true
+            }
+            "TFOR", "TRIG:FORC" -> seq++
+            "AUT", "AUTO", "AUTOSCALE" -> {
+                timeScale = 500e-6
+                chScale[0] = 0.5
+                chScale[1] = 1.0
+                chOffset[0] = 0.0
+                chOffset[1] = -1.5
+                triggerPos = 50.0
+                trigLevel = 0.0
+                trigSource = 1
+            }
+            "TIM:SCAL" -> if (query) reply(num(timeScale)) else dArg()?.let {
+                if (it < 1e-8 || it > 20) error(-222, "Data out of range") else timeScale = it
+            }
+            "TIM:OFFS" -> if (query) reply(num((0.5 - triggerPos / 100.0) * 10 * timeScale)) else dArg()?.let {
+                triggerPos = (50.0 - it / (10 * timeScale) * 100.0).coerceIn(0.0, 100.0)
+            }
+            "TRIG:POS" -> if (query) reply(num(triggerPos)) else dArg()?.let { triggerPos = it.coerceIn(0.0, 100.0) }
+            "TRIG:STAT" -> reply(
+                when {
+                    !running -> "STOP"
+                    rolling() -> "RUN"
+                    sweep == "AUTO" -> "AUTO"
+                    else -> "TD"
+                },
+            )
+            "TRIG:SWE", "TRIG:EDGE:SWE" -> if (query) reply(sweep) else sweep = when (arg.uppercase().take(4)) {
+                "NORM" -> "NORM"
+                "SING" -> "SING"
+                else -> "AUTO"
+            }
+            "TRIG:EDGE:SOUR" -> if (query) reply("CHAN$trigSource") else arg.uppercase().removePrefix("CHAN").toIntOrNull()?.let {
+                if (it in 1..2 && chOn[it - 1]) trigSource = it else error(-221, "Settings conflict")
+            }
+            "TRIG:EDGE:SLOP" -> if (query) reply(if (trigRising) "POS" else "NEG") else trigRising = !arg.uppercase().startsWith("NEG")
+            "TRIG:EDGE:LEV" -> if (query) reply(num(trigLevel)) else dArg()?.let { trigLevel = it }
+            "TRIG:EDGE:NREJ" -> if (query) reply(if (noiseReject) "1" else "0") else noiseReject = bArg() ?: noiseReject
+            "TRIG:MODE" -> if (query) reply("EDGE")
+            "TRIG:WHEN" -> if (query) reply("ANY")
+            "TRIG:TIME:LOW" -> if (query) reply(num(1e-6))
+            "TRIG:TIME:UPP" -> if (query) reply(num(1e-3))
+            "TRIG:LEV:LOW", "TRIG:LEV:HIGH" -> if (query) reply(num(trigLevel))
+            "ACQ:MDEP" -> if (query) reply(recordN.toString()) else dArg()?.let { memDepth = it.toInt().coerceIn(1024, 65536) }
+            "ACQ:ROLL" -> if (query) reply(if (rollAllowed) "1" else "0") else rollAllowed = bArg() ?: rollAllowed
+            "ACQ:INT" -> if (query) reply("0")
+            "ACQ:INT:STAT" -> reply("0,0")
+            "ACQ:PROG" -> reply("0,$seq,0,0")
+            "ACQ:SRAT" -> reply(num(1.0 / sampleInterval()))
+            "ACQ:FRAM" -> reply(seq.toString())
+            "MEAS:FCNT" -> reply(num(if (trigSource == 1) signalFrequency1 else signalFrequency2))
+            "MEAS:FCNT:QUAL" -> reply("CLEAN,0")
+            "ACQ:SETT" -> reply(
+                listOf(
+                    num(timeScale), num((0.5 - triggerPos / 100.0) * 10 * timeScale), "CHAN$trigSource",
+                    if (trigRising) "POS" else "NEG", num(trigLevel), if (noiseReject) "1" else "0", num(triggerPos),
+                    recordN.toString(), if (rollAllowed) "1" else "0", "0",
+                    *channelFields(1), *channelFields(2),
+                    "EDGE", "ANY", num(1e-6), num(1e-3), num(trigLevel), num(trigLevel),
+                ).joinToString("|"),
+            )
+            "ACQ:STAT" -> {
+                val stat = when {
+                    !running -> "STOP"
+                    rolling() -> "RUN"
+                    sweep == "AUTO" -> "AUTO"
+                    else -> "TD"
+                }
+                reply(
+                    listOf(
+                        stat, sweep, num(1.0 / sampleInterval()), "0,0", "0,$seq,0,0",
+                        num(signalFrequency1), num(signalFrequency2), "CLEAN,0", "0",
+                    ).joinToString("|"),
+                )
+            }
+            "WAV:MODE", "WAV:FORM" -> Unit
+            "WAV:SOUR" -> if (query) reply("CHAN$wavSource") else arg.uppercase().removePrefix("CHAN").toIntOrNull()?.let { wavSource = it }
+            "WAV:STAR" -> if (query) reply(wavStart.toString()) else arg.toIntOrNull()?.let { wavStart = it }
+            "WAV:STOP" -> if (query) reply(wavStop.toString()) else arg.toIntOrNull()?.let { wavStop = it }
+            "WAV:POIN" -> if (query) reply(wavPoints.toString()) else arg.toIntOrNull()?.let { wavPoints = max(0, it) }
+            "WAV:POIN:MODE" -> if (query) reply(if (peakMode) "PEAK" else "STR") else peakMode = arg.uppercase().startsWith("PEAK")
+            "WAV:SNAP" -> Unit
+            "WAV:SEQ" -> reply(seq.toString())
+            "WAV:PRE" -> {
+                val n = recordN
+                val dt = sampleInterval()
+                if (wavPoints == 0) {
+                    reply(preamble(wavSource, 0, n, dt, recordStart()))
+                } else {
+                    val count = wavStop - wavStart + 1
+                    val stride = max(1, ceil(count.toDouble() / wavPoints).toInt())
+                    reply(preamble(wavSource, if (peakMode && stride > 1) 1 else 0, ceil(count.toDouble() / stride).toInt(), dt * stride, recordStart() + (wavStart - 1) * dt))
+                }
+            }
+            "WAV:FRAM" -> {
+                if (chOn.none { it }) {
+                    error(-230, "Data corrupt or stale")
+                    reply("NAN")
+                } else if (wavStart < 1 || wavStop > recordN || wavStop < wavStart) {
+                    error(-222, "Data out of range")
+                    reply("NAN")
+                } else {
+                    replyBlock(frameBlock(currentRecord(), wavStart, wavStop, wavPoints))
+                }
+            }
+            "WAV:ENV" -> replyBlock(envelopeBlock(held ?: currentRecord(), arg.toIntOrNull() ?: 1500))
+            "WAV:VIEW" -> replyBlock(frameBlock(held ?: currentRecord(), wavStart, wavStop, arg.toIntOrNull() ?: 320))
+            "WAV:MEAS" -> reply(measurements(held ?: currentRecord(), wavSource))
+            // DMM (parallel mode or DMM profile)
+            "DMM:FUNC", "FUNC" -> reply("\"$dmmFunction\"")
+            "DMM:MEAS", "DMM:READ", "DMM:FETC", "MEAS", "READ" -> reply(num(dmmReading()))
+            "DMM:AUTO" -> if (query) reply("1")
+            "DMM:RANG" -> if (query) reply("1")
+            "SYST:DMM:RES" -> reply("0,${num(dmmReading())},0,NAN,0,1,1,0,0,$seq,0")
+            "SOUR:FUNC" -> if (query) reply(genShape) else genShape = arg.uppercase().take(3).let { if (it == "POS") "POS" else it }
+            "SOUR:FREQ" -> if (query) reply(num(genFreq)) else dArg()?.let { genFreq = it.coerceIn(0.1, 10e6) }
+            "SOUR:VOLT" -> if (query) reply(num(genAmplitude)) else dArg()?.let { genAmplitude = it.coerceIn(0.0, 3.3) }
+            "SOUR:PULS:DCYC" -> if (query) reply(num(genDuty)) else dArg()?.let { genDuty = it.coerceIn(1.0, 99.0) }
+            "OUTP" -> if (query) reply(if (genOn) "1" else "0") else genOn = bArg() ?: genOn
+            else -> {
+                if (h.startsWith("DMM:CONF:") || h.startsWith("CONF:")) {
+                    dmmFunction = when {
+                        h.contains("VOLT:AC") -> "VOLT AC"
+                        h.contains("VOLT") -> "VOLT"
+                        h.contains("CURR:AC") -> "CURR AC"
+                        h.contains("CURR") -> "CURR"
+                        h.contains("RES") -> "RES"
+                        h.contains("CONT") -> "CONT"
+                        h.contains("DIOD") -> "DIOD"
+                        h.contains("CAP") -> "CAP"
+                        h.contains("TEMP") -> "TEMP"
+                        else -> dmmFunction
+                    }
+                    return
+                }
+                error(-113, "Undefined header")
+                if (query) reply("NAN")
+            }
+        }
+    }
+
+    private fun rolling() = rollAllowed && timeScale >= 0.2 && sweep == "AUTO"
+
+    private fun dmmReading(): Double {
+        val noise = random.nextGaussian()
+        return when (dmmFunction) {
+            "VOLT" -> 3.2984 + 0.0004 * noise
+            "VOLT AC" -> 229.7 + 0.2 * noise
+            "CURR" -> 0.01523 + 0.00002 * noise
+            "CURR AC" -> 0.2351 + 0.0003 * noise
+            "RES" -> 4698.0 + 1.5 * noise
+            "CONT" -> 0.8 + 0.05 * abs(noise)
+            "DIOD" -> 0.6312 + 0.0005 * noise
+            "CAP" -> 100.4e-9 + 0.1e-9 * noise
+            "TEMP" -> 23.4 + 0.05 * noise
+            else -> 0.0
+        }
+    }
+
+    private fun channelFields(ch: Int): Array<String> = arrayOf(
+        if (chOn[ch - 1]) "1" else "0", if (chAc[ch - 1]) "AC" else "DC", num(chProbe[ch - 1]), num(chScale[ch - 1]), num(chOffset[ch - 1]),
+    )
+
+    private fun channel(ch: Int, sub: String, query: Boolean, dArg: () -> Double?, bArg: () -> Boolean?, arg: String) {
+        val i = ch - 1
+        when (sub) {
+            "DISP" -> if (query) reply(if (chOn[i]) "1" else "0") else bArg()?.let {
+                chOn[i] = it
+                if (!chOn[trigSource - 1]) trigSource = if (chOn[0]) 1 else 2
+            }
+            "COUP" -> if (query) reply(if (chAc[i]) "AC" else "DC") else chAc[i] = arg.uppercase().startsWith("AC")
+            "PROB" -> if (query) reply(num(chProbe[i])) else dArg()?.let { chProbe[i] = it }
+            "SCAL" -> if (query) reply(num(chScale[i])) else dArg()?.let {
+                if (it < 1e-3 || it > 1000) error(-222, "Data out of range") else chScale[i] = it
+            }
+            "OFFS" -> if (query) reply(num(chOffset[i])) else dArg()?.let { chOffset[i] = it.coerceIn(-4 * chScale[i], 4 * chScale[i]) }
+            "FCNT" -> reply(num(if (ch == 1) signalFrequency1 else signalFrequency2))
+            else -> {
+                error(-113, "Undefined header")
+                if (query) reply("NAN")
+            }
+        }
+    }
+
+    private fun Random.nextGaussian(): Double {
+        // Box-Muller.
+        val u1 = nextDouble().coerceAtLeast(1e-12)
+        val u2 = nextDouble()
+        return sqrt(-2.0 * kotlin.math.ln(u1)) * kotlin.math.cos(2 * PI * u2)
+    }
+
+    @Suppress("unused")
+    private fun floorInt(v: Double) = floor(v).toInt()
+}

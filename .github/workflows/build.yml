@@ -1,0 +1,142 @@
+name: Build
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: DSP library host tests
+        run: |
+          cmake -S dsp -B dsp/build-host -G Ninja -DOPENOSC_DSP_TESTS=ON
+          cmake --build dsp/build-host
+          ctest --test-dir dsp/build-host --output-on-failure
+
+      - name: Core tests (protocol, scope engine, demo instrument, JNI)
+        run: ./gradlew -p core test --no-daemon
+
+      - name: Version
+        run: |
+          COUNT=$(git rev-list --count HEAD)
+          SHORT=$(git rev-parse --short HEAD)
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            NAME="${GITHUB_REF#refs/tags/v}"
+          else
+            NAME="0.1.$COUNT-dev+$SHORT"
+          fi
+          echo "OPENOSC_VERSION_NAME=$NAME" >> "$GITHUB_ENV"
+          echo "OPENOSC_VERSION_CODE=$((1000 + COUNT))" >> "$GITHUB_ENV"
+          echo "Version $NAME ($((1000 + COUNT)))"
+
+      # Same secrets as the AndroidAPS repository: KEYSTORE_SET (base64 of
+      # "keystoreBase64|storePassword|keyAlias|keyPassword") or the four separate secrets.
+      - name: Release signing key
+        env:
+          SECRET_KEYSTORE_SET: ${{ secrets.KEYSTORE_SET }}
+          SECRET_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$SECRET_KEYSTORE_SET" ]; then
+            DECODED=$(printf '%s' "$SECRET_KEYSTORE_SET" | base64 -d)
+            KS_B64=$(echo "$DECODED" | cut -d'|' -f1)
+            KS_PASS=$(echo "$DECODED" | cut -d'|' -f2)
+            K_ALIAS=$(echo "$DECODED" | cut -d'|' -f3)
+            K_PASS=$(echo "$DECODED" | cut -d'|' -f4)
+          else
+            KS_B64="$SECRET_KEYSTORE_BASE64"
+            KS_PASS="$SECRET_KEYSTORE_PASSWORD"
+            K_ALIAS="$SECRET_KEY_ALIAS"
+            K_PASS="$SECRET_KEY_PASSWORD"
+          fi
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ] || [ -z "$K_ALIAS" ] || [ -z "$K_PASS" ]; then
+            echo "::warning::No signing secrets: the APK is signed with a throwaway debug key."
+            echo "OPENOSC_SIGNED=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          echo "::add-mask::$KS_PASS"
+          echo "::add-mask::$K_PASS"
+          mkdir -p "$RUNNER_TEMP/keystore"
+          printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/keystore/release.jks"
+          {
+            echo "OPENOSC_KEYSTORE_FILE=$RUNNER_TEMP/keystore/release.jks"
+            echo "OPENOSC_KEYSTORE_PASSWORD=$KS_PASS"
+            echo "OPENOSC_KEY_ALIAS=$K_ALIAS"
+            echo "OPENOSC_KEY_PASSWORD=$K_PASS"
+            echo "OPENOSC_SIGNED=true"
+          } >> "$GITHUB_ENV"
+
+      - name: Build APK
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleRelease :app:testReleaseUnitTest --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: Report build errors
+        if: failure()
+        run: |
+          if [ -f build.log ]; then
+            grep -E '^e: |error:|FAILURE|What went wrong|Could not|> ' build.log | grep -v '^> Task' | head -40 | while IFS= read -r line; do
+              echo "::error::${line//%/%25}"
+            done
+            { echo '```'; grep -E '^e: |error:|What went wrong|Could not' -A3 build.log | head -150; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Collect APK
+        run: |
+          mkdir -p dist
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          cp "$APK" "dist/OpenOSC-${OPENOSC_VERSION_NAME//+/-}.apk"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenOSC-apk
+          path: dist/*.apk
+
+      - name: Publish release (version tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.apk \
+            --title "OpenOSC Android $OPENOSC_VERSION_NAME" \
+            --notes "Signed with the release key: $OPENOSC_SIGNED. Install by sideloading the APK." \
+            --verify-tag
+
+      - name: Publish development build
+        if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete dev-build --yes --cleanup-tag || true
+          NOTES="Automatic build of ${GITHUB_REF_NAME} at ${GITHUB_SHA::7}. Signed with the release key: $OPENOSC_SIGNED."
+          if [ "$OPENOSC_SIGNED" != "true" ]; then
+            NOTES="$NOTES Without the release key every build has a new signature, so uninstall the previous build before installing this one."
+          fi
+          gh release create dev-build dist/*.apk --prerelease --target "$GITHUB_SHA" \
+            --title "Development build $OPENOSC_VERSION_NAME" --notes "$NOTES"

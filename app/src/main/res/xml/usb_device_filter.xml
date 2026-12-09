@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- OpenOSC instrument: USBTMC + SCPI serial (VID 0x0483, PID 0x572A). -->
+    <usb-device vendor-id="1155" product-id="22314" />
+</resources>
