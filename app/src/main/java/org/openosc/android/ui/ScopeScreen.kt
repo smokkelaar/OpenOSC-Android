@@ -5,11 +5,13 @@ package org.openosc.android.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +40,7 @@ import org.openosc.android.AppViewModel
 import org.openosc.android.CursorMode
 import org.openosc.core.analysis.DecoderConfig
 import org.openosc.core.analysis.MATH_CHANNEL
+import org.openosc.core.analysis.PowerConfig
 import org.openosc.core.analysis.ProcessedFrame
 import org.openosc.core.dsp.FftWindow
 import org.openosc.core.dsp.MathOperation
@@ -51,7 +54,7 @@ import org.openosc.core.scope.ScopeEngine
 import org.openosc.core.scope.Units
 import kotlin.math.max
 
-private enum class ScopePanel { CH1, CH2, TRIG, MATH, FFT, DECODE, CURSOR, MEAS, DISPLAY }
+private enum class ScopePanel { CH1, CH2, TRIG, MATH, FFT, DECODE, CURSOR, MEAS, POWER, DISPLAY }
 
 @Composable
 fun ScopeScreen(vm: AppViewModel) {
@@ -149,64 +152,79 @@ fun ScopeScreen(vm: AppViewModel) {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Palette.background)) {
-        StatusBar(s, st, stats.framesPerSecond, rolling, stopped && localWindow != null)
-        if (view.showOverview && overview != null) {
-            OverviewStrip(
-                overview = overview,
-                window = window,
-                onSeek = { t ->
-                    val span = window.second - window.first
-                    if (stopped) vm.localWindow.value = (t - span / 2) to (t + span / 2)
-                },
-                modifier = Modifier.fillMaxWidth().height(26.dp).padding(horizontal = 4.dp),
-            )
-        }
-        Box(Modifier.weight(1f).fillMaxWidth().padding(4.dp)) {
-            WaveformView(
-                processed = processed,
-                settings = s,
-                window = window,
-                view = view,
-                reference = reference,
-                mathAutoScale = mathAuto,
-                triggerState = st?.triggerState,
-                onGesture = ::onGesture,
-                modifier = Modifier.fillMaxSize(),
-            )
-            ChannelLegend(s, view, processing.math, mathAuto, window, Modifier.align(Alignment.TopEnd).padding(6.dp))
-            Column(Modifier.align(Alignment.BottomStart).padding(start = 22.dp, bottom = if (processed?.decoded?.isNotEmpty() == true) 24.dp else 4.dp)) {
-                if (view.showInsight) processed?.insight?.let { ins ->
+    @Composable
+    fun PlotArea(m: Modifier) {
+        Column(m) {
+            StatusBar(s, st, stats.framesPerSecond, rolling, stopped && localWindow != null)
+            if (view.showOverview && overview != null) {
+                OverviewStrip(
+                    overview = overview,
+                    window = window,
+                    onSeek = { t ->
+                        val span = window.second - window.first
+                        if (stopped) vm.localWindow.value = (t - span / 2) to (t + span / 2)
+                    },
+                    modifier = Modifier.fillMaxWidth().height(26.dp).padding(horizontal = 4.dp),
+                )
+            }
+            Box(Modifier.weight(1f).fillMaxWidth().padding(4.dp)) {
+                if (view.xy) XyView(processed, s, Modifier.fillMaxSize()) else WaveformView(
+                    processed = processed,
+                    settings = s,
+                    window = window,
+                    view = view,
+                    reference = reference,
+                    mathAutoScale = mathAuto,
+                    triggerState = st?.triggerState,
+                    onGesture = ::onGesture,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                ChannelLegend(s, view, processing.math, mathAuto, window, Modifier.align(Alignment.TopEnd).padding(6.dp))
+                Column(Modifier.align(Alignment.BottomStart).padding(start = 22.dp, bottom = if (processed?.decoded?.isNotEmpty() == true) 24.dp else 4.dp)) {
+                    if (view.showInsight) processed?.insight?.let { ins ->
+                        Text(
+                            "${chName(ins.channel)}: ${ins.kind.label}" + (ins.details.firstOrNull()?.let { " · $it" } ?: ""),
+                            color = Palette.textDim,
+                            fontSize = 11.sp,
+                        )
+                    }
+                    if (view.showMeasurements) MeasurementBar(processed, view.measurements)
+                processed?.power?.let { pw ->
                     Text(
-                        "${chName(ins.channel)}: ${ins.kind.label}" + (ins.details.firstOrNull()?.let { " · $it" } ?: ""),
-                        color = Palette.textDim,
-                        fontSize = 11.sp,
+                        "P ${Units.format(pw.real, "W", 4)}  S ${Units.format(pw.apparent, "VA", 4)}  PF ${"%.3f".format(pw.powerFactor)}",
+                        color = Palette.warn,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
                     )
                 }
-                if (view.showMeasurements) MeasurementBar(processed, view.measurements)
+                }
+                if (view.meterOverlay) meterReading?.let { r ->
+                    Text(
+                        "DMM ${Units.format(r.value, r.function?.unit ?: "", 5)}" + if (r.overload) " OL" else "",
+                        color = Palette.ok,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 16.sp,
+                        modifier = Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = 6.dp)
+                            .background(Palette.background.copy(alpha = 0.7f), RoundedCornerShape(6.dp)).padding(4.dp),
+                    )
+                }
             }
-            if (view.meterOverlay) meterReading?.let { r ->
-                Text(
-                    "DMM ${Units.format(r.value, r.function?.unit ?: "", 5)}" + if (r.overload) " OL" else "",
-                    color = Palette.ok,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 16.sp,
-                    modifier = Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = 6.dp)
-                        .background(Palette.background.copy(alpha = 0.7f), RoundedCornerShape(6.dp)).padding(4.dp),
+            if (processing.fftChannel != 0) {
+                SpectrumView(
+                    spectrum = processed?.spectrum,
+                    harmonics = processed?.harmonics,
+                    channel = processing.fftChannel,
+                    logAxis = logAxis,
+                    modifier = Modifier.fillMaxWidth().height(150.dp).padding(horizontal = 4.dp),
                 )
             }
         }
-        if (processing.fftChannel != 0) {
-            SpectrumView(
-                spectrum = processed?.spectrum,
-                harmonics = processed?.harmonics,
-                channel = processing.fftChannel,
-                logAxis = logAxis,
-                modifier = Modifier.fillMaxWidth().height(150.dp).padding(horizontal = 4.dp),
-            )
-        }
+    }
+
+    @Composable
+    fun Panels(panelModifier: Modifier) {
         panel?.let { p ->
-            Box(Modifier.fillMaxWidth().heightIn(max = 300.dp).padding(horizontal = 6.dp, vertical = 2.dp)) {
+            Box(panelModifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     when (p) {
                         ScopePanel.CH1 -> ChannelPanel(vm, 1, s) { panel = null }
@@ -217,13 +235,18 @@ fun ScopeScreen(vm: AppViewModel) {
                         ScopePanel.DECODE -> DecodePanel(vm, processed) { panel = null }
                         ScopePanel.CURSOR -> CursorPanel(vm) { panel = null }
                         ScopePanel.MEAS -> MeasurePanel(vm, processed) { panel = null }
+                        ScopePanel.POWER -> PowerPanel(vm, processed) { panel = null }
                         ScopePanel.DISPLAY -> DisplayPanel(vm) { panel = null }
                     }
                 }
             }
         }
+    }
+
+    @Composable
+    fun Controls(chipsModifier: Modifier) {
         TransportRow(vm, s, st, stopped)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp)) {
+        Row(chipsModifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
             fun toggle(p: ScopePanel) {
                 panel = if (panel == p) null else p
             }
@@ -237,7 +260,27 @@ fun ScopeScreen(vm: AppViewModel) {
             Choice("Decode", panel == ScopePanel.DECODE || processing.decoder != null, Palette.ok) { toggle(ScopePanel.DECODE) }
             Choice("Cursors", panel == ScopePanel.CURSOR || view.cursors != CursorMode.OFF, Palette.cursor) { toggle(ScopePanel.CURSOR) }
             Choice("Measure", panel == ScopePanel.MEAS) { toggle(ScopePanel.MEAS) }
+            Choice("Power", panel == ScopePanel.POWER || processing.power != null, Palette.warn) { toggle(ScopePanel.POWER) }
             Choice("Display", panel == ScopePanel.DISPLAY) { toggle(ScopePanel.DISPLAY) }
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(Palette.background)) {
+        if (maxWidth > maxHeight && maxWidth >= 600.dp) {
+            // Landscape: the plot takes the left, controls and panels sit in a column on the right.
+            Row(Modifier.fillMaxSize()) {
+                PlotArea(Modifier.weight(1f).fillMaxHeight())
+                Column(Modifier.width(360.dp).fillMaxHeight()) {
+                    Box(Modifier.weight(1f)) { Panels(Modifier.fillMaxSize()) }
+                    Controls(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()))
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                PlotArea(Modifier.weight(1f).fillMaxWidth())
+                Panels(Modifier.fillMaxWidth().heightIn(max = 300.dp))
+                Controls(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()))
+            }
         }
     }
 }
@@ -518,6 +561,7 @@ private fun DisplayPanel(vm: AppViewModel, onClose: () -> Unit) {
     val processing by vm.processing.collectAsState()
     val reference by vm.reference.collectAsState()
     Panel("Display and processing", onClose) {
+        SwitchRow("XY mode (CH1 horizontal, CH2 vertical)", view.xy) { v -> vm.updateView { it.copy(xy = v) } }
         SwitchRow("sin(x)/x reconstruction when zoomed in", view.sinc) { v -> vm.updateView { it.copy(sinc = v) } }
         ChoiceRow("Persistence (afterglow)", listOf(0, 4, 8, 16, 32), view.persistence, { if (it == 0) "Off" else "$it" }) { n -> vm.updateView { it.copy(persistence = n) } }
         ChoiceRow("Averaging", listOf(1, 2, 4, 8, 16, 64), processing.averaging, { if (it == 1) "Off" else "$it" }) { n -> vm.updateProcessing { it.copy(averaging = n) } }
@@ -531,5 +575,49 @@ private fun DisplayPanel(vm: AppViewModel, onClose: () -> Unit) {
             if (reference.isNotEmpty()) ActionButton("Clear REF", Palette.bad) { vm.clearReference() }
         }
         Text("More points give finer FFT and decoding, at a lower frame rate over Wi-Fi.", color = Palette.textDim, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun PowerPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
+    val processing by vm.processing.collectAsState()
+    val cfg = processing.power
+    Panel("Power analysis (single phase)", onClose) {
+        SwitchRow("Compute power from a voltage and a current channel", cfg != null) { on ->
+            vm.updateProcessing { it.copy(power = if (on) PowerConfig() else null) }
+        }
+        if (cfg != null) {
+            ChoiceRow("Voltage on", listOf(1, 2), cfg.voltageChannel, { "CH$it" }) { ch ->
+                vm.updateProcessing { it.copy(power = cfg.copy(voltageChannel = ch, currentChannel = 3 - ch)) }
+            }
+            ChoiceRow(
+                "Current probe (CH${cfg.currentChannel})",
+                listOf(1.0, 10.0, 100.0, 1000.0),
+                cfg.ampsPerVolt,
+                { when (it) { 1.0 -> "1 V/A"; 10.0 -> "100 mV/A"; 100.0 -> "10 mV/A"; else -> "1 mV/A" } },
+            ) { k -> vm.updateProcessing { it.copy(power = cfg.copy(ampsPerVolt = k)) } }
+            p?.power?.let { pw ->
+                FlowRow {
+                    for ((label, value) in listOf(
+                        "Vrms" to Units.format(pw.vrms, "V", 4),
+                        "Irms" to Units.format(pw.irms, "A", 4),
+                        "P" to Units.format(pw.real, "W", 4),
+                        "S" to Units.format(pw.apparent, "VA", 4),
+                        "Q" to Units.format(pw.reactive, "var", 4),
+                        "PF" to "%.3f".format(pw.powerFactor),
+                        "φ" to (pw.phaseDeg?.let { "%.1f°".format(it) } ?: "--"),
+                        "f" to Units.format(pw.frequency, "Hz", 4),
+                    )) {
+                        Text("$label $value   ", color = Palette.warn, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                    }
+                }
+                Text(
+                    if (pw.periods > 0) "Over ${pw.periods} whole periods. Positive φ and Q: the current lags (inductive)." else "No whole period in view: widen the timebase for exact values.",
+                    color = Palette.textDim,
+                    fontSize = 12.sp,
+                )
+            }
+            Text("Safety: measure mains only with suitable isolated probes and a rated current clamp.", color = Palette.bad, fontSize = 12.sp)
+        }
     }
 }

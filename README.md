@@ -4,5 +4,95 @@ An Android app for the ZOYI ZT703S and ZT706S scopemeters running
 [OpenOSC](https://github.com/bve/OpenOSC) firmware. The meter is the analog front end;
 the phone is the screen, the controls and the extra computing power.
 
-Work in progress. See the development branch and the `dev-build` pre-release for the
-latest APK.
+Native Kotlin and Jetpack Compose for the app, a C++ library (NDK) for the signal
+processing. It speaks the OpenOSC desktop SCPI extensions (`docs/SCPI_DESKTOP.md` in the
+firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
+
+## What it does
+
+**Scope**
+- Live waveforms with pinch to change the timebase, drag to move the trigger point,
+  edge drags for the channel offset (left) and the trigger level (right), double-tap to reset.
+- Up to 64K points per channel; when stopped the whole record is fetched and you zoom
+  and pan through it on the phone, with an overview strip of the record.
+- sin(x)/x reconstruction, persistence, averaging, a reference waveform (REF).
+- 19 measurements per channel on every sample (frequency, Vpp, RMS, duty, rise/fall,
+  overshoot, …) plus CH1→CH2 delay and phase.
+- Math channel: A+B, A−B, A×B (power), A÷B, integrate, derive, invert.
+- FFT with five windows, harmonic markers, THD and SINAD.
+- Protocol decoding of UART (with automatic baud-rate detection), I²C and SPI, drawn as a lane under the trace.
+- Cursors in time and voltage, with absolute values, Δ and 1/Δt.
+- A signal guess with hints (sine, square, PWM, noise, clipping, …).
+
+**Multimeter**
+- Big reading, every function, auto range, REL, HOLD, min/max/mean/σ and a trend chart.
+- Hands-free: the phone speaks the reading, or captures each settled test point
+  automatically (beep, vibration and spoken value) so you can keep your eyes on the probes.
+- Continuity alert with beep and vibration on the phone.
+- Logger with the phone's clock, exported as CSV. Keeps running while you use the other tabs.
+- Optional DMM reading on top of the scope (parallel mode).
+
+**Generator**
+- Waveform, frequency (1-2-5 steps, ±1 % or typed like `1.5k`), amplitude (ZT706S), duty, output.
+- A frequency sweep driven by the phone (log or linear, single or repeating) to look at
+  filters, speakers and resonances on the scope.
+
+**Bode / frequency response**
+- Starts the meter's Bode analyser, follows its progress and plots gain and phase.
+- Finds the filter type, −3 dB corners, bandwidth, roll-off and order, the RC time constant
+  of a single pole, the 0 dB crossing and the phase margin. Tap the plot for a readout.
+- Edits the meter's sweep setup and exports the points as CSV.
+
+**Tools**
+- Screenshot of the meter's screen, saved as PNG.
+- File browser for the meter's screenshots, logs, waveform captures, decoder logs and Bode
+  results: view, save to the phone (captures are unpacked), delete, or show a capture on the
+  scope as REF.
+- Settings backup and restore through the firmware's settings paths.
+- Save the frame on screen as CSV, or load any waveform CSV as reference traces.
+- SCPI console with an optional traffic trace.
+
+**Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
+files and settings), so the whole app can be tried without a meter.
+
+## Connecting
+
+- **USB-C**: plug the meter in with an OTG cable. Android asks once for permission; the app
+  also opens by itself when the meter is plugged in. The app uses the CDC (virtual COM)
+  interface directly, no drivers needed.
+- **Wi-Fi**: with the wireless module, join the meter's access point (`192.168.4.1`) or the
+  same network (`openosc.local`); the app uses SCPI port 5025.
+
+## Install
+
+Every push builds an APK on GitHub Actions and publishes it as the `dev-build` pre-release.
+Tags `v*` make a normal release. Allow installing from your browser or file manager and open
+the APK (sideloading).
+
+### Signing
+
+The workflow signs with the same secrets as the AndroidAPS build:
+
+- `KEYSTORE_SET`: `base64(keystore)|storePassword|keyAlias|keyPassword`, or
+- `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+
+Without them the APK is signed with a throwaway debug key (it installs, but a later signed
+build can't update it without uninstalling first).
+
+## Building
+
+```
+./gradlew :app:assembleRelease        # needs the Android SDK and NDK
+./gradlew -p core test                # the SCPI, engine and analysis core, plain JVM
+cmake -S dsp -B dsp/build-host -DOPENOSC_DSP_TESTS=ON && cmake --build dsp/build-host && ctest --test-dir dsp/build-host
+```
+
+`core/` is a plain Kotlin/JVM build (protocol, scope engine, demo instrument, analysis);
+`dsp/` is the C++ library used through JNI on the phone and in the JVM tests; `app/` is the
+Android UI.
+
+## Credits
+
+The sinc interpolation and parts of the protocol handling follow
+[zoyi_gui](https://github.com/smokkelaar/zoyi_gui) (MIT). A license for this repository is
+still to be chosen.

@@ -82,14 +82,18 @@ class MeterControl(private val session: ScpiSession, private val scope: Coroutin
 
     fun select(fn: MeterFunction) {
         _history.value = emptyList()
-        scope.launch { session.command(fn.configure, checkError = true) }
+        operation(fn.configure)
     }
 
-    fun autoRange() {
-        scope.launch { session.command("DMM:AUTO", checkError = true) }
-    }
+    fun autoRange() = operation("DMM:AUTO")
 
-    fun range(index: Int) {
-        scope.launch { session.command("DMM:RANG $index", checkError = true) }
+    fun range(index: Int) = operation("DMM:RANG $index")
+
+    /** A function or range change holds the link until the meter settled (up to 8 s). */
+    private fun operation(cmd: String) {
+        scope.launch {
+            val errs = session.operation(cmd)
+            _error.value = errs.firstOrNull()?.let { "$cmd: $it" }
+        }
     }
 }

@@ -49,6 +49,8 @@ data class ProcessingOptions(
     val fftWindow: FftWindow = FftWindow.HANN,
     val measure: Boolean = true,
     val decoder: DecoderConfig? = null,
+    /** Single-phase power from a voltage and a current channel, or null. */
+    val power: PowerConfig? = null,
 )
 
 /** A trace ready to draw: volts at t0 + i*dt; [max] set for min/max (peak) data. */
@@ -75,6 +77,7 @@ class ProcessedFrame(
     /** Delay (s) and phase (degrees) of CH2 against CH1. */
     val delay: Pair<Double?, Double?>?,
     val insight: SignalInsight?,
+    val power: PowerReport? = null,
 )
 
 /**
@@ -157,6 +160,11 @@ class FrameProcessor {
             val t = traces[ch] ?: traces.values.firstOrNull()
             if (t != null) Insights.classify(t, meas[t.channel], if (ch == o.fftChannel) harmonics else null) else null
         }
-        return ProcessedFrame(frame, traces, meas, spectrum, o.fftChannel, harmonics, decoded, baud, delay, insight)
+        val power = o.power?.let { cfg ->
+            val v = traces[cfg.voltageChannel]
+            val i = traces[cfg.currentChannel]
+            if (v != null && i != null && v.count == i.count) Power.analyze(v.samples(), i.samples(), v.dt, cfg) else null
+        }
+        return ProcessedFrame(frame, traces, meas, spectrum, o.fftChannel, harmonics, decoded, baud, delay, insight, power)
     }
 }

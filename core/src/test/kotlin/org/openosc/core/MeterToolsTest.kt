@@ -118,3 +118,24 @@ class CsvIoTest {
         assertEquals(0.001, t[0].dt, 1e-12)
     }
 }
+
+class PowerTest {
+    @Test
+    fun inductiveLoad() {
+        val fs = 100_000.0
+        val f = 50.0
+        val n = 9000 // 4.5 periods: the analysis must cut to whole periods
+        val v = FloatArray(n) { (325 * kotlin.math.sin(2 * Math.PI * f * it / fs)).toFloat() }
+        // A 100 mV/A clamp: 2 A peak reads 0.2 V peak, lagging 30°.
+        val i = FloatArray(n) { (0.2 * kotlin.math.sin(2 * Math.PI * f * it / fs - Math.PI / 6)).toFloat() }
+        val r = org.openosc.core.analysis.Power.analyze(v, i, 1 / fs, org.openosc.core.analysis.PowerConfig(ampsPerVolt = 10.0))!!
+        assertEquals(229.8, r.vrms, 0.5)
+        assertEquals(1.414, r.irms, 0.01)
+        assertEquals(281.5, r.real, 1.5)
+        assertEquals(0.866, r.powerFactor, 0.003)
+        assertEquals(30.0, r.phaseDeg!!, 0.5)
+        assertTrue(r.reactive > 150)
+        assertEquals(50.0, r.frequency!!, 0.05)
+        assertEquals(4, r.periods)
+    }
+}

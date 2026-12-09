@@ -69,6 +69,8 @@ data class ViewOptions(
     val resolution: Int = 4096,
     val showInsight: Boolean = true,
     val reference: Boolean = false,
+    /** XY mode: CH1 horizontal, CH2 vertical. */
+    val xy: Boolean = false,
 )
 
 /** A frozen copy of a trace shown behind the live one (REF). */
