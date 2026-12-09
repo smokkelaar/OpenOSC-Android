@@ -20,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import org.openosc.android.AppViewModel
@@ -50,6 +51,7 @@ fun AppRoot(vm: AppViewModel) {
                     NavigationBarItem(
                         selected = t == tab,
                         onClick = { tab = t },
+                        modifier = Modifier.testTag("tab-${t.name}"),
                         icon = { Text(t.glyph, fontSize = 20.sp, fontWeight = FontWeight.Bold) },
                         label = { Text(t.label, fontSize = 11.sp) },
                         colors = NavigationBarItemDefaults.colors(

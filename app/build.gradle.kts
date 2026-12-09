@@ -87,6 +87,20 @@ android {
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all { test ->
+                // Screenshot tour (src/testDebug): Robolectric native graphics, the demo
+                // instrument and the host build of the DSP library when it exists.
+                test.systemProperty("robolectric.graphicsMode", "NATIVE")
+                val hostLib = rootDir.resolve("dsp/build-host/libopenoscdsp.so")
+                if (hostLib.exists()) test.systemProperty("openosc.dsp.lib", hostLib.absolutePath)
+                test.maxHeapSize = "3g"
+            }
+        }
+    }
 }
 
 kotlin {
@@ -114,4 +128,11 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("androidx.test:core:1.7.0")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.81.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.81.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

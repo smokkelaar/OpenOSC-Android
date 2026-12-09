@@ -10,7 +10,18 @@ object NativeDsp {
             System.loadLibrary("openoscdsp")
             version() >= 1
         } catch (t: Throwable) {
-            false
+            // JVM test runners that ignore java.library.path can name the host build directly.
+            try {
+                val path = System.getProperty("openosc.dsp.lib")
+                if (path != null) {
+                    System.load(path)
+                    version() >= 1
+                } else {
+                    false
+                }
+            } catch (t2: Throwable) {
+                false
+            }
         }
     }
 

@@ -1,0 +1,133 @@
+package org.openosc.android
+
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
+import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.openosc.android.ui.AppRoot
+import org.openosc.android.ui.OpenOscTheme
+import org.openosc.core.dsp.Measurement
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * A tour of the app in demo mode, rendered on the JVM (Robolectric native graphics) so CI can
+ * publish pictures of every screen. Files land in app/build/screenshots.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w400dp-h860dp-xxhdpi")
+class ScreenshotTour {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private lateinit var vm: AppViewModel
+
+    @Before
+    fun setUp() {
+        vm = AppViewModel(ApplicationProvider.getApplicationContext())
+        compose.setContent { OpenOscTheme { AppRoot(vm) } }
+    }
+
+    @After
+    fun tearDown() {
+        vm.disconnect()
+    }
+
+    private fun shot(name: String) {
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("build/screenshots/$name.png")
+    }
+
+    /** Lets the demo instrument stream for a while; the UI catches up at the next idle. */
+    private fun settle(ms: Long) {
+        val end = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < end) {
+            Thread.sleep(50)
+            compose.waitForIdle()
+        }
+    }
+
+    private fun connectDemo() {
+        vm.connectDemo()
+        compose.waitUntil(20_000) { vm.processed.value != null }
+        settle(1500)
+    }
+
+    private fun tab(name: String) {
+        compose.onNodeWithTag("tab-$name").performClick()
+        settle(1200)
+    }
+
+    @Test
+    fun a_connect() {
+        shot("00-connect")
+    }
+
+    @Test
+    fun b_scope() {
+        connectDemo()
+        shot("01-scope")
+        vm.updateView { it.copy(measurements = listOf(Measurement.FREQ, Measurement.VPP, Measurement.RMS, Measurement.RISE)) }
+        vm.updateProcessing { it.copy(fftChannel = 1) }
+        settle(1500)
+        shot("02-scope-fft")
+        vm.updateProcessing { it.copy(fftChannel = 0) }
+        vm.updateView { it.copy(xy = true) }
+        settle(1200)
+        shot("03-scope-xy")
+    }
+
+    @Test
+    fun c_meter() {
+        connectDemo()
+        tab("METER")
+        settle(2500)
+        shot("10-meter")
+    }
+
+    @Test
+    fun d_generator() {
+        connectDemo()
+        tab("GENERATOR")
+        shot("20-generator")
+        compose.onNodeWithText("Arbitrary waveform").performScrollTo()
+        settle(500)
+        shot("21-generator-arb")
+        compose.onNodeWithText("Component tester").performScrollTo()
+        compose.onNodeWithText("Set up and start").performScrollTo().performClick()
+        settle(4000)
+        compose.onNodeWithText("Component tester").performScrollTo()
+        shot("22-component-tester")
+        compose.onNodeWithText("Silicon diode").performScrollTo().performClick()
+        settle(3000)
+        compose.onNodeWithText("Component tester").performScrollTo()
+        shot("23-component-tester-diode")
+    }
+
+    @Test
+    fun e_bode() {
+        connectDemo()
+        tab("BODE")
+        compose.onNodeWithText("Run").performClick()
+        settle(5000)
+        shot("30-bode")
+    }
+
+    @Test
+    fun f_tools() {
+        connectDemo()
+        tab("TOOLS")
+        shot("40-tools")
+    }
+}

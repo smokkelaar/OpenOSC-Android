@@ -98,6 +98,21 @@ jobs:
           set -o pipefail
           ./gradlew :app:assembleRelease :app:testReleaseUnitTest --no-daemon --stacktrace 2>&1 | tee build.log
 
+      # Pictures of every screen in demo mode (Robolectric), published with the dev build.
+      # Never blocks the APK.
+      - name: UI screenshots
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p dist-extra
+          RC=0
+          ./gradlew :app:testDebugUnitTest --tests '*ScreenshotTour*' --no-daemon --stacktrace 2>&1 | tee dist-extra/ui-screenshots.log || RC=$?
+          if ls app/build/screenshots/*.png >/dev/null 2>&1; then
+            (cd app/build/screenshots && zip -q "$GITHUB_WORKSPACE/dist-extra/ui-screenshots.zip" *.png)
+          fi
+          for f in app/build/test-results/testDebugUnitTest/*.xml; do [ -f "$f" ] && cp "$f" dist-extra/; done
+          exit $RC
+
       - name: Report build errors
         if: failure()
         run: |
@@ -140,5 +155,6 @@ jobs:
           if [ "$OPENOSC_SIGNED" != "true" ]; then
             NOTES="$NOTES Without the release key every build has a new signature, so uninstall the previous build before installing this one."
           fi
-          gh release create dev-build dist/*.apk --prerelease --target "$GITHUB_SHA" \
+          EXTRA=$(ls dist-extra/* 2>/dev/null || true)
+          gh release create dev-build dist/*.apk $EXTRA --prerelease --target "$GITHUB_SHA" \
             --title "Development build $OPENOSC_VERSION_NAME" --notes "$NOTES"
