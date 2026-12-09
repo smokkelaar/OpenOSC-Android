@@ -70,6 +70,7 @@ fun BodeScreen(vm: AppViewModel) {
     val message by b.message.collectAsState()
     var note by remember { mutableStateOf<String?>(null) }
     val saveCsv = rememberSaveFile("text/csv") { note = it }
+    val context = androidx.compose.ui.platform.LocalContext.current
     val supported = info == null || "BODE" in info.dataKinds
     val control = info == null || "BODECTL" in info.dataKinds
 
@@ -124,6 +125,9 @@ fun BodeScreen(vm: AppViewModel) {
         }
         FlowRow {
             if (points.isNotEmpty()) ActionButton("Export CSV") { saveCsv("openosc-bode-${stamp()}.csv", BodeAnalysis.toCsv(points).toByteArray()) }
+            if (points.isNotEmpty()) ActionButton("Share") {
+                note = shareBytes(context, "openosc-bode-${stamp()}.csv", "text/csv", BodeAnalysis.toCsv(points).toByteArray())?.let { "Share failed: $it" }
+            }
             if (control) ActionButton("Reload setup") { b.loadSetup() }
         }
         note?.let { Text(it, color = Palette.textDim, fontSize = 12.sp) }

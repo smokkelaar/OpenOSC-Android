@@ -53,6 +53,10 @@ fun MeterScreen(vm: AppViewModel) {
     val error by m.error.collectAsState()
     var note by remember { mutableStateOf<String?>(null) }
     val saveCsv = rememberSaveFile("text/csv") { note = it }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    fun shareCsv(name: String, text: String) {
+        note = shareBytes(context, name, "text/csv", text.toByteArray())?.let { "Share failed: $it" }
+    }
 
     DisposableEffect(m) {
         vm.meterNeeded(true)
@@ -149,6 +153,7 @@ fun MeterScreen(vm: AppViewModel) {
             FlowRow {
                 if (captures.isNotEmpty()) {
                     ActionButton("Export CSV") { saveCsv("openosc-points-${stamp()}.csv", MeterCsv.toCsv(captures).toByteArray()) }
+                    ActionButton("Share") { shareCsv("openosc-points-${stamp()}.csv", MeterCsv.toCsv(captures)) }
                     ActionButton("Clear", Palette.bad) { vm.assistant.clearCaptures() }
                 }
             }
@@ -167,6 +172,7 @@ fun MeterScreen(vm: AppViewModel) {
         FlowRow {
             if (log.isNotEmpty()) {
                 ActionButton("Export CSV") { saveCsv("openosc-dmm-${stamp()}.csv", MeterCsv.toCsv(log).toByteArray()) }
+                ActionButton("Share") { shareCsv("openosc-dmm-${stamp()}.csv", MeterCsv.toCsv(log)) }
                 ActionButton("Clear", Palette.bad) { vm.assistant.clearLog() }
             }
         }

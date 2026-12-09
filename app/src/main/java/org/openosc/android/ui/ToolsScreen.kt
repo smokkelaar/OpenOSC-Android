@@ -119,6 +119,12 @@ private fun ScreenshotCard(vm: AppViewModel) {
                     b.compress(Bitmap.CompressFormat.PNG, 100, out)
                     savePng("openosc-screen-${stamp()}.png", out.toByteArray())
                 }
+                val context = androidx.compose.ui.platform.LocalContext.current
+                ActionButton("Share") {
+                    val out = ByteArrayOutputStream()
+                    b.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    note = shareBytes(context, "openosc-screen-${stamp()}.png", "image/png", out.toByteArray())?.let { "Share failed: $it" }
+                }
             }
         }
         bitmap?.let { b ->

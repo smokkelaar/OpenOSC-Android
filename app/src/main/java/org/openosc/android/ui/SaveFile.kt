@@ -1,6 +1,11 @@
 package org.openosc.android.ui
 
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -48,6 +53,29 @@ fun rememberOpenFile(onBytes: (ByteArray?, String?) -> Unit): (Array<String>) ->
         }
     }
     return { types -> launcher.launch(types) }
+}
+
+/**
+ * Hands bytes to another app through the share sheet (chat, mail, Drive, …) via a cached file
+ * and the app's FileProvider. Returns an error message, or null when the sheet opened.
+ */
+fun shareBytes(context: Context, name: String, mime: String, data: ByteArray): String? = try {
+    val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+    val old = System.currentTimeMillis() - 86_400_000L
+    dir.listFiles()?.filter { it.lastModified() < old }?.forEach { it.delete() }
+    val file = File(dir, name)
+    file.writeBytes(data)
+    val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
+    val send = Intent(Intent.ACTION_SEND)
+        .setType(mime)
+        .putExtra(Intent.EXTRA_STREAM, uri)
+        .putExtra(Intent.EXTRA_SUBJECT, name)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    send.clipData = ClipData.newRawUri(name, uri)
+    context.startActivity(Intent.createChooser(send, name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    null
+} catch (e: Exception) {
+    e.message ?: e.javaClass.simpleName
 }
 
 /** A file-name stamp such as 20261209-2215. */

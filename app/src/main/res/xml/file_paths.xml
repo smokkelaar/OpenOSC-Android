@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Files handed to other apps through the share sheet (cache only, cleaned after a day). -->
+<paths>
+    <cache-path name="shared" path="shared/" />
+</paths>

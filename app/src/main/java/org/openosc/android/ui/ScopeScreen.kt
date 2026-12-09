@@ -95,13 +95,19 @@ fun ScopeScreen(vm: AppViewModel) {
     val uiScope = rememberCoroutineScope()
     var snapNote by remember { mutableStateOf<String?>(null) }
     val savePng = rememberSaveFile("image/png") { snapNote = it }
-    fun snapshot() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    fun snapshot(share: Boolean) {
         uiScope.launch {
             try {
                 val bmp = plotLayer.toImageBitmap().asAndroidBitmap()
                 val out = java.io.ByteArrayOutputStream()
                 withContext(Dispatchers.Default) { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out) }
-                savePng("openosc-scope-${stamp()}.png", out.toByteArray())
+                val name = "openosc-scope-${stamp()}.png"
+                if (share) {
+                    shareBytes(context, name, "image/png", out.toByteArray())?.let { snapNote = "Share failed: $it" }
+                } else {
+                    savePng(name, out.toByteArray())
+                }
             } catch (e: Exception) {
                 snapNote = "Picture failed: ${e.message}"
             }
@@ -409,13 +415,20 @@ private fun MeasurementBar(p: ProcessedFrame?, selected: List<Measurement>) {
 }
 
 @Composable
-private fun TransportRow(vm: AppViewModel, s: ScopeSettings?, st: ScopeStatus?, stopped: Boolean, onSnapshot: () -> Unit) {
+private fun TransportRow(vm: AppViewModel, s: ScopeSettings?, st: ScopeStatus?, stopped: Boolean, onSnapshot: (Boolean) -> Unit) {
     val e = vm.engine.value ?: return
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         ActionButton(if (stopped) "RUN" else "STOP", if (stopped) Palette.ok else Palette.bad) { if (stopped) e.run() else e.stopAcquisition() }
         ActionButton("SINGLE", if (st?.sweep == Sweep.SINGLE) Palette.warn else Palette.accent) { e.single() }
         ActionButton("AUTO") { e.autoSetup() }
-        SmallButton("PNG", onSnapshot)
+        Box {
+            var menu by remember { mutableStateOf(false) }
+            SmallButton("PNG") { menu = true }
+            androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                androidx.compose.material3.DropdownMenuItem(text = { Text("Save picture") }, onClick = { menu = false; onSnapshot(false) })
+                androidx.compose.material3.DropdownMenuItem(text = { Text("Share picture") }, onClick = { menu = false; onSnapshot(true) })
+            }
+        }
         Spacer(Modifier.weight(1f))
         SmallButton("−") { e.stepTimeScale(+1) }
         Text(
