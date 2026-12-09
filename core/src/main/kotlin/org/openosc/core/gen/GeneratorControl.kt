@@ -53,6 +53,14 @@ class GeneratorControl(private val session: ScpiSession, private val scope: Coro
 
     fun setOutput(on: Boolean) = set({ it.copy(output = on) }, "OUTP ${if (on) "ON" else "OFF"}")
 
+    /** ZT703S output level preset: DED (dedicated), LOW, HIGH or CUST (custom DAC codes). */
+    fun setLevelProfile(profile: String) {
+        scope.launch {
+            val errs = session.commandResult("SOUR:LEV:PROF $profile")
+            _arbMessage.value = errs.firstOrNull()?.let { "Level profile: $it" }
+        }
+    }
+
     private val _arbMessage = MutableStateFlow<String?>(null)
 
     /** The outcome of the last arbitrary waveform upload. */

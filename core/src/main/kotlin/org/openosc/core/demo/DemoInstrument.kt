@@ -79,6 +79,8 @@ class DemoInstrument(
     private var genDuty = 50.0
     private var genOn = false
     private var arbCodes = IntArray(0)
+    private var levelProfile = "DED"
+    private var tcType = "K"
     private var arbRate = 1000.0
 
     val signalFrequency1 = 1000.0
@@ -559,6 +561,10 @@ class DemoInstrument(
                 }
             }
             "SOUR:ARB:POIN" -> reply(arbCodes.size.toString())
+            "SOUR:LEV:PROF" -> if (query) reply(levelProfile) else levelProfile = arg.uppercase().take(4).let { if (it == "DEDI") "DED" else it }
+            "SYST:DMM:TEMP:TYPE" -> if (query) reply(tcType) else arg.trim().uppercase().let { t ->
+                if (t.length == 1 && t[0] in "BEJKNRST") tcType = t else error(-224, "Illegal parameter value")
+            }
             "SOUR:ARB:SOUR" -> reply(if (arbCodes.isEmpty()) "NONE" else "REM")
             "SOUR:ARB:SRAT" -> if (query) reply(num(arbRate)) else dArg()?.let { arbRate = it }
             "SOUR:FREQ" -> if (query) reply(num(genFreq)) else dArg()?.let { genFreq = it.coerceIn(0.1, 10e6) }

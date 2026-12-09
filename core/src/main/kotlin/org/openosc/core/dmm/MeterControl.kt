@@ -85,6 +85,23 @@ class MeterControl(private val session: ScpiSession, private val scope: Coroutin
         operation(fn.configure)
     }
 
+    private val _thermocouple = MutableStateFlow<String?>(null)
+
+    /** Thermocouple type for temperature readings (B, E, J, K, N, R, S or T). */
+    val thermocouple: StateFlow<String?> = _thermocouple
+
+    fun readThermocouple() {
+        scope.launch { _thermocouple.value = session.query("SYST:DMM:TEMP:TYPE?")?.trim()?.trim('"')?.uppercase()?.takeIf { it.length == 1 } }
+    }
+
+    fun setThermocouple(type: String) {
+        _thermocouple.value = type
+        scope.launch {
+            val errs = session.commandResult("SYST:DMM:TEMP:TYPE $type")
+            _error.value = errs.firstOrNull()?.let { "Thermocouple: $it" }
+        }
+    }
+
     fun autoRange() = operation("DMM:AUTO")
 
     fun range(index: Int) = operation("DMM:RANG $index")

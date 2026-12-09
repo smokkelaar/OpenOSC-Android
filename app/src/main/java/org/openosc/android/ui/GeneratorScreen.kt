@@ -109,7 +109,12 @@ fun GeneratorScreen(vm: AppViewModel) {
             val amp = st.amplitude ?: 1.0
             Stepper("Amplitude", Units.format(amp, "V", 3), onMinus = { g.setAmplitude((amp - 0.1).coerceAtLeast(0.0)) }, onPlus = { g.setAmplitude(amp + 0.1) })
         } else {
-            Text("The ZT703S sets its output level with DAC level profiles on the meter; read the result on the scope.", color = Palette.textDim, fontSize = 12.sp)
+            var profile by remember { mutableStateOf("DED") }
+            ChoiceRow("Output level", listOf("DED", "LOW", "HIGH", "CUST"), profile, { mapOf("DED" to "Default", "LOW" to "Low", "HIGH" to "High", "CUST" to "Custom")[it] ?: it }) {
+                profile = it
+                g.setLevelProfile(it)
+            }
+            Text("The ZT703S sets its level with DAC presets (custom codes are set on the meter); read the result on the scope.", color = Palette.textDim, fontSize = 12.sp)
         }
         if (st.shape == GenShape.SQUARE) {
             val duty = st.duty ?: 50.0
