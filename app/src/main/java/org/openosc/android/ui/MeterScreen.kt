@@ -96,6 +96,8 @@ fun MeterScreen(vm: AppViewModel) {
             }
             error?.let { Text(it, color = Palette.bad, fontSize = 12.sp) }
         }
+        val ohms = r?.value
+        if (fn == MeterFunction.OHM && ohms != null && r?.overload != true && ohms > 0) ResistorCard(ohms)
 
         // Statistics and trend.
         mv.stats?.let { s ->
@@ -150,6 +152,10 @@ fun MeterScreen(vm: AppViewModel) {
                 }
             }
         }
+
+        SortSection(vm, unit)
+
+        BatterySection(vm, fn)
 
         SectionTitle("Logger")
         SwitchRow("Log every reading with the phone's clock (keeps running on other tabs)", opts.logging) { v ->

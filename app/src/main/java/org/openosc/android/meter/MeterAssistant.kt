@@ -13,14 +13,18 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import org.openosc.core.dmm.DischargeState
+import org.openosc.core.dmm.DischargeTest
 import org.openosc.core.dmm.LoggedReading
 import org.openosc.core.dmm.MeterControl
 import org.openosc.core.dmm.MeterFunction
 import org.openosc.core.dmm.MeterReading
 import org.openosc.core.dmm.RunningStats
+import org.openosc.core.dmm.SortResult
 import org.openosc.core.dmm.Speech
 import org.openosc.core.dmm.StableDetector
 import org.openosc.core.dmm.StatsSnapshot
+import org.openosc.core.dmm.ToleranceCheck
 import java.util.Locale
 import kotlin.math.abs
 
@@ -33,7 +37,12 @@ data class AssistantOptions(
     val continuityOhms: Double = 30.0,
     val vibrate: Boolean = true,
     val logging: Boolean = false,
+    /** Parts sorting: each settled reading is judged against this, or null when off. */
+    val sort: ToleranceCheck? = null,
 )
+
+/** Tally of the parts sorted so far, and the last verdict. */
+data class SortTally(val pass: Int = 0, val low: Int = 0, val high: Int = 0, val last: SortResult? = null, val lastValue: Double? = null, val lastDeviation: Double? = null)
 
 /** What the meter screen shows: the live reading after REL and HOLD, plus statistics. */
 data class MeterView(
@@ -58,6 +67,12 @@ class MeterAssistant(private val context: Context, private val scope: CoroutineS
     val log: StateFlow<List<LoggedReading>> = _log
     private val _captures = MutableStateFlow<List<LoggedReading>>(emptyList())
     val captures: StateFlow<List<LoggedReading>> = _captures
+    private val _tally = MutableStateFlow(SortTally())
+    val tally: StateFlow<SortTally> = _tally
+    private var discharge: DischargeTest? = null
+    private val _discharge = MutableStateFlow<DischargeState?>(null)
+    /** The running (or finished) battery test, or null. */
+    val dischargeState: StateFlow<DischargeState?> = _discharge
 
     private val stats = RunningStats()
     private val stable = StableDetector()
@@ -103,11 +118,34 @@ class MeterAssistant(private val context: Context, private val scope: CoroutineS
         stable.reset()
     }
 
+    fun resetTally() {
+        _tally.value = SortTally()
+        stable.reset()
+    }
+
+    /** Starts a battery test; see [DischargeTest]. */
+    fun startDischarge(loadOhms: Double?, cutoffVolts: Double?, nominalVolts: Double?) {
+        discharge = DischargeTest(loadOhms, cutoffVolts, nominalVolts)
+        _discharge.value = DischargeState()
+    }
+
+    fun stopDischarge() {
+        discharge = null
+    }
+
+    fun clearDischarge() {
+        discharge = null
+        _discharge.value = null
+    }
+
+    val dischargeRunning: Boolean get() = discharge != null && _discharge.value?.done != true
+
     fun update(change: (AssistantOptions) -> AssistantOptions) {
         val old = options.value
         val o = change(old)
         options.value = o
-        if (o.speak != SpeakMode.OFF || o.autoCapture) ensureTts()
+        if (o.speak != SpeakMode.OFF || o.autoCapture || o.sort != null) ensureTts()
+        if (o.sort != old.sort) resetTally()
         if (o.logging && !old.logging) _log.value = emptyList()
     }
 
@@ -129,7 +167,38 @@ class MeterAssistant(private val context: Context, private val scope: CoroutineS
 
         if (o.logging) _log.value = (_log.value + LoggedReading(r.atMs, r.function, v)).takeLast(100_000)
 
-        if (o.autoCapture) {
+        discharge?.let { d ->
+            val before = _discharge.value?.done == true
+            val st = d.add(r.atMs, r.function, if (r.overload) null else v)
+            _discharge.value = st
+            if (st.done && !before) {
+                alert()
+                speak("Battery test finished, ${st.mAh.toInt()} milliamp hours", flush = true)
+                discharge = null
+            }
+        }
+
+        val sort = o.sort
+        if (sort != null) {
+            stable.offer(if (r.overload) null else v)?.let { s ->
+                val verdict = sort.judge(s)
+                val t = _tally.value
+                _tally.value = when (verdict) {
+                    SortResult.PASS -> t.copy(pass = t.pass + 1)
+                    SortResult.LOW -> t.copy(low = t.low + 1)
+                    SortResult.HIGH -> t.copy(high = t.high + 1)
+                }.copy(last = verdict, lastValue = s, lastDeviation = sort.deviationPct(s))
+                _captures.value = _captures.value + LoggedReading(r.atMs, r.function, s, verdict.label)
+                if (verdict == SortResult.PASS) {
+                    beep(ToneGenerator.TONE_PROP_ACK, 120)
+                    buzz(40)
+                } else {
+                    beep(ToneGenerator.TONE_PROP_NACK, 300)
+                    buzz(200)
+                }
+                speak(if (verdict == SortResult.PASS) "good" else verdict.label.lowercase(), flush = true)
+            }
+        } else if (o.autoCapture) {
             stable.offer(if (r.overload) null else v)?.let { s ->
                 _captures.value = _captures.value + LoggedReading(r.atMs, r.function, s, "capture ${_captures.value.size + 1}")
                 beep(ToneGenerator.TONE_PROP_ACK, 120)
@@ -138,7 +207,7 @@ class MeterAssistant(private val context: Context, private val scope: CoroutineS
             }
         }
 
-        if (o.speak != SpeakMode.OFF && !o.autoCapture) {
+        if (o.speak != SpeakMode.OFF && !o.autoCapture && o.sort == null) {
             val now = System.currentTimeMillis()
             val due = when (o.speak) {
                 SpeakMode.CHANGE -> {

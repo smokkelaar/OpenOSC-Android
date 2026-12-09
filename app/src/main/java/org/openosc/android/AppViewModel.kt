@@ -498,7 +498,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Keeps the DMM polling while something needs it (meter screen, overlay or a running log). */
     fun meterNeeded(screenVisible: Boolean) {
         val m = _meter.value ?: return
-        if (screenVisible || view.value.meterOverlay || assistant.options.value.logging) m.start() else m.stop()
+        if (screenVisible || view.value.meterOverlay || assistant.options.value.logging || assistant.dischargeRunning) m.start() else m.stop()
     }
 
     override fun onCleared() {
