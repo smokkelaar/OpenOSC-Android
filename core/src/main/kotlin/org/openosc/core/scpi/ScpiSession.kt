@@ -94,6 +94,20 @@ class ScpiSession(private val transport: Transport) {
             }
         }
 
+    /** Sends a set-style command and returns the errors it queued (empty when it was accepted). */
+    suspend fun commandResult(cmd: String): List<String> = mutex.withLock {
+        prepare()
+        send(listOf(cmd))
+        val out = mutableListOf<String>()
+        repeat(8) {
+            send(listOf("SYST:ERR?"))
+            val line = (receive("SYST:ERR?", DEFAULT_TIMEOUT_MS) as? Reply.Text)?.line?.trim() ?: return@withLock out
+            if (line.startsWith("0") || line.startsWith("+0")) return@withLock out
+            out += line
+        }
+        out
+    }
+
     /** Reads the error queue (up to 8 entries) and returns the non-zero ones. */
     suspend fun readErrors(): List<String> = mutex.withLock {
         prepare()

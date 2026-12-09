@@ -1,0 +1,199 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
+package org.openosc.android.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.openosc.android.AppViewModel
+import org.openosc.android.meter.SpeakMode
+import org.openosc.core.dmm.MeterCsv
+import org.openosc.core.dmm.MeterFunction
+import org.openosc.core.dmm.MeterReading
+import org.openosc.core.scope.Units
+
+@Composable
+fun MeterScreen(vm: AppViewModel) {
+    val meter by vm.meter.collectAsState()
+    val m = meter ?: return
+    val mv by vm.assistant.view.collectAsState()
+    val opts by vm.assistant.options.collectAsState()
+    val log by vm.assistant.log.collectAsState()
+    val captures by vm.assistant.captures.collectAsState()
+    val error by m.error.collectAsState()
+    var note by remember { mutableStateOf<String?>(null) }
+    val saveCsv = rememberSaveFile("text/csv") { note = it }
+
+    DisposableEffect(m) {
+        vm.meterNeeded(true)
+        onDispose { vm.meterNeeded(false) }
+    }
+
+    val r: MeterReading? = mv.reading
+    val fn = r?.function
+    val unit = fn?.unit ?: ""
+
+    Column(Modifier.fillMaxSize().background(Palette.background).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ScreenHeader("Multimeter", vm)
+
+        // The reading.
+        Column(
+            Modifier.fillMaxWidth().background(Palette.surface, RoundedCornerShape(14.dp)).padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(fn?.label ?: "—", color = Palette.textDim, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                if (mv.relative != null) Tag("REL ${Units.format(mv.relative, unit, 4)}", Palette.accent)
+                if (mv.hold) Tag("HOLD", Palette.warn, Modifier.padding(start = 6.dp))
+                if (opts.logging) Tag("LOG ${log.size}", Palette.bad, Modifier.padding(start = 6.dp))
+            }
+            Text(
+                when {
+                    r == null -> "--"
+                    r.overload && !mv.hold -> "OL"
+                    else -> Units.format(mv.display, unit, 5)
+                },
+                color = if (mv.hold) Palette.warn else Palette.ok,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 52.sp,
+                modifier = Modifier.padding(vertical = 6.dp),
+            )
+            val cv = r?.value
+            if (fn == MeterFunction.CONT && cv != null) {
+                val closed = cv <= opts.continuityOhms
+                Text(if (closed) "Connected" else "Open", color = if (closed) Palette.ok else Palette.textDim)
+            }
+            error?.let { Text(it, color = Palette.bad, fontSize = 12.sp) }
+        }
+
+        // Statistics and trend.
+        mv.stats?.let { s ->
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatText("Min", Units.format(s.min, unit, 5))
+                StatText("Max", Units.format(s.max, unit, 5))
+                StatText("Mean", Units.format(s.mean, unit, 5))
+                StatText("σ", Units.format(s.stdDev, unit, 3))
+                StatText("n", s.count.toString())
+            }
+        }
+        if (mv.trend.size >= 2) TrendChart(mv.trend, unit, Modifier.fillMaxWidth().height(120.dp))
+
+        FlowRow {
+            ActionButton("AUTO") { m.autoRange() }
+            ActionButton(if (mv.relative != null) "REL off" else "REL") { vm.assistant.toggleRelative() }
+            ActionButton(if (mv.hold) "Release" else "HOLD", Palette.warn) { vm.assistant.toggleHold() }
+            ActionButton("Reset stats") { vm.assistant.resetStats() }
+        }
+
+        SectionTitle("Function")
+        FlowRow {
+            for (f in MeterFunction.entries) Choice(f.label, f == fn, Palette.ok) { m.select(f) }
+        }
+
+        SectionTitle("Hands-free")
+        ChoiceRow("Speak the reading", SpeakMode.entries, opts.speak, { it.label }) { s -> vm.assistant.update { it.copy(speak = s) } }
+        SwitchRow("Auto-capture settled readings (beep, vibrate and speak each test point)", opts.autoCapture) { v -> vm.assistant.update { it.copy(autoCapture = v) } }
+        SwitchRow("Continuity alert on the phone (≤ ${opts.continuityOhms.toInt()} Ω)", opts.continuityAlert) { v -> vm.assistant.update { it.copy(continuityAlert = v) } }
+        SwitchRow("Vibrate", opts.vibrate) { v -> vm.assistant.update { it.copy(vibrate = v) } }
+
+        if (opts.autoCapture || captures.isNotEmpty()) {
+            SectionTitle("Captured test points (${captures.size})")
+            captures.takeLast(30).forEachIndexed { i, c ->
+                Text(
+                    "${i + 1}.  ${Units.format(c.value, c.function?.unit ?: "", 5)}   ${c.function?.label ?: ""}",
+                    color = Palette.text,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp,
+                )
+            }
+            FlowRow {
+                if (captures.isNotEmpty()) {
+                    ActionButton("Export CSV") { saveCsv("openosc-points-${stamp()}.csv", MeterCsv.toCsv(captures).toByteArray()) }
+                    ActionButton("Clear", Palette.bad) { vm.assistant.clearCaptures() }
+                }
+            }
+        }
+
+        SectionTitle("Logger")
+        SwitchRow("Log every reading with the phone's clock (keeps running on other tabs)", opts.logging) { v ->
+            vm.assistant.update { it.copy(logging = v) }
+            vm.meterNeeded(true)
+        }
+        Text("${log.size} readings" + (log.firstOrNull()?.let { " since ${java.text.DateFormat.getTimeInstance().format(java.util.Date(it.atMs))}" } ?: ""), color = Palette.textDim, fontSize = 13.sp)
+        FlowRow {
+            if (log.isNotEmpty()) {
+                ActionButton("Export CSV") { saveCsv("openosc-dmm-${stamp()}.csv", MeterCsv.toCsv(log).toByteArray()) }
+                ActionButton("Clear", Palette.bad) { vm.assistant.clearLog() }
+            }
+        }
+        note?.let { Text(it, color = Palette.textDim, fontSize = 12.sp) }
+    }
+}
+
+@Composable
+private fun StatText(label: String, value: String) {
+    Column {
+        Text(label, color = Palette.textDim, fontSize = 11.sp)
+        Text(value, color = Palette.text, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+    }
+}
+
+@Composable
+fun TrendChart(points: List<Pair<Long, Double>>, unit: String, modifier: Modifier = Modifier) {
+    val lo = points.minOf { it.second }
+    val hi = points.maxOf { it.second }
+    Box(modifier.background(Palette.surface, RoundedCornerShape(10.dp)).padding(6.dp)) {
+        Canvas(Modifier.fillMaxSize()) {
+            val t0 = points.first().first
+            val t1 = points.last().first.coerceAtLeast(t0 + 1)
+            val span = (hi - lo).let { if (it <= 0) maxOf(kotlin.math.abs(hi) * 1e-3, 1e-9) else it }
+            val y0 = lo - span * 0.1
+            val y1 = hi + span * 0.1
+            for (k in 1..3) {
+                val y = size.height * k / 4f
+                drawLine(Palette.grid, Offset(0f, y), Offset(size.width, y))
+            }
+            val path = Path()
+            points.forEachIndexed { i, (t, v) ->
+                val x = ((t - t0).toFloat() / (t1 - t0)) * size.width
+                val y = size.height - ((v - y0) / (y1 - y0)).toFloat() * size.height
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            drawPath(path, Palette.ok, style = Stroke(width = 2.dp.toPx()))
+        }
+        Text(Units.format(hi, unit, 5), color = Palette.textDim, fontSize = 10.sp, modifier = Modifier.align(Alignment.TopStart))
+        Text(Units.format(lo, unit, 5), color = Palette.textDim, fontSize = 10.sp, modifier = Modifier.align(Alignment.BottomStart))
+        Text("${(points.last().first - points.first().first) / 1000} s", color = Palette.textDim, fontSize = 10.sp, modifier = Modifier.align(Alignment.BottomEnd))
+    }
+}
+

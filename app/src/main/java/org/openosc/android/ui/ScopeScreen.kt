@@ -1,0 +1,535 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+
+package org.openosc.android.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.openosc.android.AppViewModel
+import org.openosc.android.CursorMode
+import org.openosc.core.analysis.DecoderConfig
+import org.openosc.core.analysis.MATH_CHANNEL
+import org.openosc.core.analysis.ProcessedFrame
+import org.openosc.core.dsp.FftWindow
+import org.openosc.core.dsp.MathOperation
+import org.openosc.core.dsp.Measurement
+import org.openosc.core.model.FrameKind
+import org.openosc.core.model.ScopeSettings
+import org.openosc.core.model.ScopeStatus
+import org.openosc.core.model.Sweep
+import org.openosc.core.scope.Ladders
+import org.openosc.core.scope.ScopeEngine
+import org.openosc.core.scope.Units
+import kotlin.math.max
+
+private enum class ScopePanel { CH1, CH2, TRIG, MATH, FFT, DECODE, CURSOR, MEAS, DISPLAY }
+
+@Composable
+fun ScopeScreen(vm: AppViewModel) {
+    val engine by vm.engine.collectAsState()
+    val e = engine ?: return
+    val settings by e.settings.collectAsState()
+    val status by e.status.collectAsState()
+    val stats by e.stats.collectAsState()
+    val overview by e.overview.collectAsState()
+    val processed by vm.processed.collectAsState()
+    val view by vm.view.collectAsState()
+    val processing by vm.processing.collectAsState()
+    val localWindow by vm.localWindow.collectAsState()
+    val reference by vm.reference.collectAsState()
+    val meter by vm.meter.collectAsState()
+    val meterReading by (meter?.reading ?: MutableStateFlow(null)).collectAsState()
+    var panel by remember { mutableStateOf<ScopePanel?>(null) }
+    var logAxis by remember { mutableStateOf(true) }
+    val zoomAcc = remember { floatArrayOf(1f) }
+
+    LaunchedEffect(view.meterOverlay, meter) {
+        if (view.meterOverlay) meter?.start()
+    }
+
+    val s = settings
+    val st = status
+    val stopped = st?.stopped == true
+    val source = processed?.source
+    val rolling = source?.kind == FrameKind.VIEW
+    val screen = s?.let { ScopeEngine.screenSpan(it) } ?: (-5e-3 to 5e-3)
+    val window: Pair<Double, Double> = when {
+        rolling && source != null && s != null -> {
+            val end = source.traces.maxOf { it.tEnd }
+            (end - 10 * s.timeScale) to end
+        }
+        stopped && localWindow != null -> localWindow!!
+        else -> screen
+    }
+    LaunchedEffect(stopped) { if (!stopped) vm.localWindow.value = null }
+
+    val mathAuto = processed?.measurements?.get(MATH_CHANNEL)?.get(Measurement.VPP)?.let { vpp ->
+        Ladders.nearest(max(vpp / 6.0, 1e-3))
+    } ?: 1.0
+
+    fun onGesture(g: PlotGesture) {
+        val cur = vm.engine.value?.settings?.value ?: return
+        val span = window.second - window.first
+        when (g) {
+            is PlotGesture.Pan -> if (stopped) {
+                val d = -g.dxFrac * span
+                vm.localWindow.value = (window.first + d) to (window.second + d)
+            } else {
+                e.setTriggerPosition(cur.triggerPosition + g.dxFrac * 100.0)
+            }
+            is PlotGesture.Zoom -> if (stopped) {
+                val minSpan = 1e-9
+                val newSpan = (span / g.factor).coerceAtLeast(minSpan)
+                val anchor = window.first + g.centerFrac * span
+                val l = anchor - g.centerFrac * newSpan
+                vm.localWindow.value = l to (l + newSpan)
+            } else {
+                zoomAcc[0] *= g.factor
+                if (zoomAcc[0] > 1.35f) {
+                    e.stepTimeScale(-1)
+                    zoomAcc[0] = 1f
+                } else if (zoomAcc[0] < 0.74f) {
+                    e.stepTimeScale(+1)
+                    zoomAcc[0] = 1f
+                }
+            }
+            is PlotGesture.Offset -> {
+                val ch = view.selectedChannel
+                if (ch == MATH_CHANNEL) {
+                    val sc = if (view.mathScale > 0) view.mathScale else mathAuto
+                    vm.updateView { it.copy(mathOffset = it.mathOffset + g.dyDiv * sc) }
+                } else {
+                    val c = cur.channel(ch)
+                    e.setChannelOffset(ch, c.offset + g.dyDiv * c.scale)
+                }
+            }
+            is PlotGesture.Level -> {
+                val c = cur.channel(cur.triggerSource)
+                e.setTriggerLevel((cur.triggerLevel ?: 0.0) + g.dyDiv * c.scale)
+            }
+            is PlotGesture.Cursor -> vm.updateView {
+                when (g.which) {
+                    0 -> it.copy(cursorT1 = g.frac)
+                    1 -> it.copy(cursorT2 = g.frac)
+                    2 -> it.copy(cursorV1 = g.frac)
+                    else -> it.copy(cursorV2 = g.frac)
+                }
+            }
+            PlotGesture.DoubleTap -> if (stopped) vm.localWindow.value = null else e.setTriggerPosition(50.0)
+            PlotGesture.End -> zoomAcc[0] = 1f
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(Palette.background)) {
+        StatusBar(s, st, stats.framesPerSecond, rolling, stopped && localWindow != null)
+        if (view.showOverview && overview != null) {
+            OverviewStrip(
+                overview = overview,
+                window = window,
+                onSeek = { t ->
+                    val span = window.second - window.first
+                    if (stopped) vm.localWindow.value = (t - span / 2) to (t + span / 2)
+                },
+                modifier = Modifier.fillMaxWidth().height(26.dp).padding(horizontal = 4.dp),
+            )
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(4.dp)) {
+            WaveformView(
+                processed = processed,
+                settings = s,
+                window = window,
+                view = view,
+                reference = reference,
+                mathAutoScale = mathAuto,
+                triggerState = st?.triggerState,
+                onGesture = ::onGesture,
+                modifier = Modifier.fillMaxSize(),
+            )
+            ChannelLegend(s, view, processing.math, mathAuto, window, Modifier.align(Alignment.TopEnd).padding(6.dp))
+            Column(Modifier.align(Alignment.BottomStart).padding(start = 22.dp, bottom = if (processed?.decoded?.isNotEmpty() == true) 24.dp else 4.dp)) {
+                if (view.showInsight) processed?.insight?.let { ins ->
+                    Text(
+                        "${chName(ins.channel)}: ${ins.kind.label}" + (ins.details.firstOrNull()?.let { " · $it" } ?: ""),
+                        color = Palette.textDim,
+                        fontSize = 11.sp,
+                    )
+                }
+                if (view.showMeasurements) MeasurementBar(processed, view.measurements)
+            }
+            if (view.meterOverlay) meterReading?.let { r ->
+                Text(
+                    "DMM ${Units.format(r.value, r.function?.unit ?: "", 5)}" + if (r.overload) " OL" else "",
+                    color = Palette.ok,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 16.sp,
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = 6.dp)
+                        .background(Palette.background.copy(alpha = 0.7f), RoundedCornerShape(6.dp)).padding(4.dp),
+                )
+            }
+        }
+        if (processing.fftChannel != 0) {
+            SpectrumView(
+                spectrum = processed?.spectrum,
+                harmonics = processed?.harmonics,
+                channel = processing.fftChannel,
+                logAxis = logAxis,
+                modifier = Modifier.fillMaxWidth().height(150.dp).padding(horizontal = 4.dp),
+            )
+        }
+        panel?.let { p ->
+            Box(Modifier.fillMaxWidth().heightIn(max = 300.dp).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    when (p) {
+                        ScopePanel.CH1 -> ChannelPanel(vm, 1, s) { panel = null }
+                        ScopePanel.CH2 -> ChannelPanel(vm, 2, s) { panel = null }
+                        ScopePanel.TRIG -> TriggerPanel(vm, s, st, processed) { panel = null }
+                        ScopePanel.MATH -> MathPanel(vm, mathAuto) { panel = null }
+                        ScopePanel.FFT -> FftPanel(vm, logAxis, { logAxis = it }) { panel = null }
+                        ScopePanel.DECODE -> DecodePanel(vm, processed) { panel = null }
+                        ScopePanel.CURSOR -> CursorPanel(vm) { panel = null }
+                        ScopePanel.MEAS -> MeasurePanel(vm, processed) { panel = null }
+                        ScopePanel.DISPLAY -> DisplayPanel(vm) { panel = null }
+                    }
+                }
+            }
+        }
+        TransportRow(vm, s, st, stopped)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp)) {
+            fun toggle(p: ScopePanel) {
+                panel = if (panel == p) null else p
+            }
+            val c1 = s?.channel(1)
+            val c2 = s?.channel(2)
+            Choice("CH1 ${c1?.let { Units.format(it.scale, "V", 2) } ?: ""}", panel == ScopePanel.CH1, Palette.ch1) { toggle(ScopePanel.CH1) }
+            Choice("CH2 ${c2?.let { Units.format(it.scale, "V", 2) } ?: ""}", panel == ScopePanel.CH2, Palette.ch2) { toggle(ScopePanel.CH2) }
+            Choice("Trig ${s?.let { "CH${it.triggerSource} ${if (it.triggerRising) "↑" else "↓"}" } ?: ""}", panel == ScopePanel.TRIG, Palette.trigger) { toggle(ScopePanel.TRIG) }
+            Choice("Math", panel == ScopePanel.MATH || processing.math != null, Palette.math) { toggle(ScopePanel.MATH) }
+            Choice("FFT", panel == ScopePanel.FFT || processing.fftChannel != 0) { toggle(ScopePanel.FFT) }
+            Choice("Decode", panel == ScopePanel.DECODE || processing.decoder != null, Palette.ok) { toggle(ScopePanel.DECODE) }
+            Choice("Cursors", panel == ScopePanel.CURSOR || view.cursors != CursorMode.OFF, Palette.cursor) { toggle(ScopePanel.CURSOR) }
+            Choice("Measure", panel == ScopePanel.MEAS) { toggle(ScopePanel.MEAS) }
+            Choice("Display", panel == ScopePanel.DISPLAY) { toggle(ScopePanel.DISPLAY) }
+        }
+    }
+}
+
+@Composable
+private fun StatusBar(s: ScopeSettings?, st: ScopeStatus?, fps: Double, rolling: Boolean, localZoom: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().background(Palette.surface).padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val state = if (rolling) "ROLL" else st?.triggerState ?: "--"
+        val color = when (state) {
+            "TD", "RUN", "ROLL" -> Palette.ok
+            "AUTO" -> Palette.accent
+            "WAIT" -> Palette.warn
+            "STOP" -> Palette.bad
+            else -> Palette.textDim
+        }
+        Tag(state, color)
+        Spacer(Modifier.width(8.dp))
+        st?.sweep?.let { Tag(it.name, Palette.textDim) }
+        Spacer(Modifier.width(8.dp))
+        Text(Units.format(st?.sampleRate, "Sa/s"), color = Palette.textDim, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        Spacer(Modifier.width(8.dp))
+        s?.let {
+            val counter = st?.counterHz?.getOrNull(it.triggerSource - 1)
+            if (counter != null) Text("f ${Units.format(counter, "Hz", 5)}", color = Palette.channel(it.triggerSource), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        }
+        Spacer(Modifier.weight(1f))
+        if (localZoom) Tag("ZOOM", Palette.accent)
+        Spacer(Modifier.width(6.dp))
+        Text("%.0f fps".format(fps), color = Palette.textDim, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+    }
+}
+
+@Composable
+private fun ChannelLegend(s: ScopeSettings?, view: org.openosc.android.ViewOptions, math: MathOperation?, mathAuto: Double, window: Pair<Double, Double>, modifier: Modifier) {
+    Column(modifier.background(Palette.background.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(4.dp), horizontalAlignment = Alignment.End) {
+        val span = window.second - window.first
+        Text("${Units.format(span / 10, "s")}/div", color = Palette.text, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        if (s != null) for (ch in 1..2) {
+            val c = s.channel(ch)
+            if (!c.enabled) continue
+            Text(
+                "CH$ch ${Units.format(c.scale, "V")}/div ${if (c.acCoupled) "AC" else "DC"}" + if (c.probe != 1.0) " ×${c.probe.toInt()}" else "",
+                color = Palette.channel(ch),
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+        if (math != null) {
+            val sc = if (view.mathScale > 0) view.mathScale else mathAuto
+            Text("M ${math.label} ${Units.format(sc, "")}/div", color = Palette.math, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        }
+    }
+}
+
+@Composable
+private fun MeasurementBar(p: ProcessedFrame?, selected: List<Measurement>) {
+    if (p == null) return
+    Column(Modifier.background(Palette.background.copy(alpha = 0.65f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 3.dp)) {
+        for ((ch, m) in p.measurements.toSortedMap()) {
+            val text = selected.joinToString("  ") { k -> "${k.label} ${Units.format(m[k], k.unit, 4)}" }
+            Text("${chName(ch)}  $text", color = Palette.channel(ch), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        }
+        p.delay?.let { (d, ph) ->
+            if (d != null) Text("CH1→CH2 delay ${Units.format(d, "s")}" + (ph?.let { "  phase %.1f°".format(it) } ?: ""), color = Palette.textDim, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        }
+    }
+}
+
+@Composable
+private fun TransportRow(vm: AppViewModel, s: ScopeSettings?, st: ScopeStatus?, stopped: Boolean) {
+    val e = vm.engine.value ?: return
+    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        ActionButton(if (stopped) "RUN" else "STOP", if (stopped) Palette.ok else Palette.bad) { if (stopped) e.run() else e.stopAcquisition() }
+        ActionButton("SINGLE", if (st?.sweep == Sweep.SINGLE) Palette.warn else Palette.accent) { e.single() }
+        ActionButton("AUTO") { e.autoSetup() }
+        Spacer(Modifier.weight(1f))
+        SmallButton("−") { e.stepTimeScale(+1) }
+        Text(
+            s?.let { Units.format(it.timeScale, "s") } ?: "--",
+            fontFamily = FontFamily.Monospace,
+            color = Palette.text,
+            fontSize = 15.sp,
+            modifier = Modifier.padding(horizontal = 8.dp),
+        )
+        SmallButton("+") { e.stepTimeScale(-1) }
+    }
+}
+
+@Composable
+private fun ChannelPanel(vm: AppViewModel, ch: Int, s: ScopeSettings?, onClose: () -> Unit) {
+    val e = vm.engine.value ?: return
+    val c = s?.channel(ch) ?: return
+    val view by vm.view.collectAsState()
+    val color = Palette.channel(ch)
+    Panel("Channel $ch", onClose) {
+        SwitchRow("Enabled", c.enabled) { e.setChannelEnabled(ch, it) }
+        Stepper("V/div", Units.format(c.scale, "V"), color, { e.stepChannelScale(ch, -1) }, { e.stepChannelScale(ch, +1) })
+        Stepper("Offset", Units.format(c.offset, "V"), color, { e.setChannelOffset(ch, c.offset - c.scale / 5) }, { e.setChannelOffset(ch, c.offset + c.scale / 5) }) {
+            SmallButton("0") { e.setChannelOffset(ch, 0.0) }
+        }
+        ChoiceRow("Coupling", listOf(false, true), c.acCoupled, { if (it) "AC" else "DC" }, color) { e.setCoupling(ch, it) }
+        ChoiceRow("Probe", listOf(1.0, 10.0, 100.0), c.probe, { "×${it.toInt()}" }, color) { e.setProbe(ch, it) }
+        SwitchRow("Drag at the left edge moves this channel", view.selectedChannel == ch) { if (it) vm.updateView { v -> v.copy(selectedChannel = ch) } }
+    }
+}
+
+@Composable
+private fun TriggerPanel(vm: AppViewModel, s: ScopeSettings?, st: ScopeStatus?, p: ProcessedFrame?, onClose: () -> Unit) {
+    val e = vm.engine.value ?: return
+    val set = s ?: return
+    val src = set.triggerSource
+    val scale = set.channel(src).scale
+    Panel("Trigger", onClose) {
+        ChoiceRow("Source", listOf(1, 2), src, { "CH$it" }, Palette.channel(src)) { e.setTriggerSource(it) }
+        ChoiceRow("Slope", listOf(true, false), set.triggerRising, { if (it) "Rising ↑" else "Falling ↓" }, Palette.trigger) { e.setTriggerSlope(it) }
+        ChoiceRow("Mode", Sweep.entries.toList(), st?.sweep ?: Sweep.AUTO, { it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }, Palette.trigger) { e.setSweep(it) }
+        Stepper("Level", Units.format(set.triggerLevel, "V"), Palette.trigger, {
+            e.setTriggerLevel((set.triggerLevel ?: 0.0) - scale / 5)
+        }, { e.setTriggerLevel((set.triggerLevel ?: 0.0) + scale / 5) }) {
+            SmallButton("50%") {
+                val m = p?.measurements?.get(src)
+                val top = m?.get(Measurement.TOP)
+                val base = m?.get(Measurement.BASE)
+                if (top != null && base != null) e.setTriggerLevel((top + base) / 2)
+            }
+        }
+        Stepper("Position", "%.1f %%".format(set.triggerPosition), Palette.trigger, { e.setTriggerPosition(set.triggerPosition - 10) }, { e.setTriggerPosition(set.triggerPosition + 10) }) {
+            SmallButton("50") { e.setTriggerPosition(50.0) }
+        }
+        SwitchRow("Noise reject", set.noiseReject) { e.setNoiseReject(it) }
+        SwitchRow("Roll at slow time bases", set.rollAllowed) { e.setRoll(it) }
+        FlowRow { ActionButton("FORCE") { e.forceTrigger() } }
+    }
+}
+
+@Composable
+private fun MathPanel(vm: AppViewModel, mathAuto: Double, onClose: () -> Unit) {
+    val processing by vm.processing.collectAsState()
+    val view by vm.view.collectAsState()
+    Panel("Math (computed on the phone)", onClose) {
+        ChoiceRow(null, listOf<MathOperation?>(null) + MathOperation.entries, processing.math, { it?.label ?: "Off" }, Palette.math) { op ->
+            vm.updateProcessing { it.copy(math = op) }
+        }
+        val sc = if (view.mathScale > 0) view.mathScale else mathAuto
+        Stepper("Scale", Units.format(sc, "") + "/div" + if (view.mathScale <= 0) " auto" else "", Palette.math, {
+            vm.updateView { it.copy(mathScale = Ladders.step(sc, -1, 1e-9, 1e9)) }
+        }, { vm.updateView { it.copy(mathScale = Ladders.step(sc, +1, 1e-9, 1e9)) } }) {
+            SmallButton("Auto") { vm.updateView { it.copy(mathScale = 0.0, mathOffset = 0.0) } }
+        }
+        SwitchRow("Drag at the left edge moves the math trace", view.selectedChannel == MATH_CHANNEL) {
+            vm.updateView { v -> v.copy(selectedChannel = if (it) MATH_CHANNEL else 1) }
+        }
+        Text("CH1 × CH2 with a current probe or shunt on CH2 gives instantaneous power; its Mean is the real power.", color = Palette.textDim, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun FftPanel(vm: AppViewModel, logAxis: Boolean, onLog: (Boolean) -> Unit, onClose: () -> Unit) {
+    val processing by vm.processing.collectAsState()
+    Panel("Spectrum (FFT on the phone)", onClose) {
+        ChoiceRow("Source", listOf(0, 1, 2, MATH_CHANNEL), processing.fftChannel, { if (it == 0) "Off" else chName(it) }) { ch ->
+            vm.updateProcessing { it.copy(fftChannel = ch) }
+        }
+        ChoiceRow("Window", FftWindow.entries.toList(), processing.fftWindow, { it.label }) { w -> vm.updateProcessing { it.copy(fftWindow = w) } }
+        SwitchRow("Logarithmic frequency axis", logAxis, onLog)
+        Text("Uses every fetched sample (up to the resolution set under Display), not the meter's 2K-point FFT. Flat top gives the most accurate levels.", color = Palette.textDim, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun DecodePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
+    val processing by vm.processing.collectAsState()
+    val cfg = processing.decoder
+    Panel("Protocol decoder (on the phone)", onClose) {
+        val kinds = listOf("Off", "UART", "I²C", "SPI")
+        val current = when (cfg) {
+            is DecoderConfig.Uart -> "UART"
+            is DecoderConfig.I2c -> "I²C"
+            is DecoderConfig.Spi -> "SPI"
+            null -> "Off"
+        }
+        ChoiceRow(null, kinds, current, { it }, Palette.ok) { k ->
+            vm.updateProcessing {
+                it.copy(
+                    decoder = when (k) {
+                        "UART" -> DecoderConfig.Uart()
+                        "I²C" -> DecoderConfig.I2c()
+                        "SPI" -> DecoderConfig.Spi()
+                        else -> null
+                    },
+                )
+            }
+        }
+        when (cfg) {
+            is DecoderConfig.Uart -> {
+                ChoiceRow("Channel", listOf(1, 2), cfg.channel, { "CH$it" }, Palette.channel(cfg.channel)) { c -> vm.updateProcessing { it.copy(decoder = cfg.copy(channel = c)) } }
+                SwitchRow("Detect the baud rate" + (p?.decodedBaud?.let { " (${it.toInt()})" } ?: ""), cfg.autoBaud) { a -> vm.updateProcessing { it.copy(decoder = cfg.copy(autoBaud = a)) } }
+                if (!cfg.autoBaud) {
+                    ChoiceRow("Baud", listOf(9600.0, 19200.0, 38400.0, 57600.0, 115200.0, 230400.0, 460800.0, 921600.0), cfg.baud, { it.toInt().toString() }, Palette.ok) { b ->
+                        vm.updateProcessing { it.copy(decoder = cfg.copy(baud = b)) }
+                    }
+                }
+                ChoiceRow("Parity", listOf(0, 1, 2), cfg.parity, { listOf("None", "Odd", "Even")[it] }, Palette.ok) { v -> vm.updateProcessing { it.copy(decoder = cfg.copy(parity = v)) } }
+                ChoiceRow("Data bits", listOf(7, 8, 9), cfg.dataBits, { "$it" }, Palette.ok) { v -> vm.updateProcessing { it.copy(decoder = cfg.copy(dataBits = v)) } }
+                SwitchRow("Inverted (RS-232 levels)", cfg.invert) { v -> vm.updateProcessing { it.copy(decoder = cfg.copy(invert = v)) } }
+            }
+            is DecoderConfig.I2c -> {
+                ChoiceRow("SCL", listOf(1, 2), cfg.sclChannel, { "CH$it" }, Palette.ok) { c -> vm.updateProcessing { it.copy(decoder = cfg.copy(sclChannel = c, sdaChannel = 3 - c)) } }
+                Text("SDA on CH${cfg.sdaChannel}", color = Palette.textDim, fontSize = 13.sp)
+            }
+            is DecoderConfig.Spi -> {
+                ChoiceRow("Clock", listOf(1, 2), cfg.sckChannel, { "CH$it" }, Palette.ok) { c -> vm.updateProcessing { it.copy(decoder = cfg.copy(sckChannel = c, dataChannel = 3 - c)) } }
+                ChoiceRow("Mode", listOf(0, 1, 2, 3), cfg.cpol * 2 + cfg.cpha, { "Mode $it" }, Palette.ok) { m -> vm.updateProcessing { it.copy(decoder = cfg.copy(cpol = m / 2, cpha = m % 2)) } }
+                ChoiceRow("Word", listOf(8, 16), cfg.bits, { "$it bit" }, Palette.ok) { b -> vm.updateProcessing { it.copy(decoder = cfg.copy(bits = b)) } }
+                SwitchRow("MSB first", cfg.msbFirst) { v -> vm.updateProcessing { it.copy(decoder = cfg.copy(msbFirst = v)) } }
+            }
+            null -> Unit
+        }
+        val items = p?.decoded.orEmpty()
+        if (items.isNotEmpty()) {
+            SectionTitle("${items.size} items in this frame")
+            val data = items.filter { it.kind == org.openosc.core.dsp.DecodedKind.DATA }
+            val ascii = data.joinToString("") { d -> if (d.value in 32..126) d.value.toChar().toString() else "·" }
+            val hex = items.joinToString(" ") { it.label(hex = true) }
+            if (ascii.isNotBlank()) Text("Text: $ascii", color = Palette.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+            Text(hex.take(1200), color = Palette.textDim, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun CursorPanel(vm: AppViewModel, onClose: () -> Unit) {
+    val view by vm.view.collectAsState()
+    Panel("Cursors", onClose) {
+        ChoiceRow(null, CursorMode.entries.toList(), view.cursors, {
+            when (it) {
+                CursorMode.OFF -> "Off"
+                CursorMode.TIME -> "Time"
+                CursorMode.VOLTAGE -> "Voltage"
+                CursorMode.BOTH -> "Both"
+            }
+        }, Palette.cursor) { m -> vm.updateView { it.copy(cursors = m) } }
+        ChoiceRow("Voltage cursors on", listOf(1, 2, MATH_CHANNEL), view.cursorChannel, { chName(it) }, Palette.cursor) { c -> vm.updateView { it.copy(cursorChannel = c) } }
+        Text("Drag a cursor line on the plot. Readouts show absolute values, the difference and 1/Δt.", color = Palette.textDim, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun MeasurePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
+    val view by vm.view.collectAsState()
+    Panel("Measurements (all samples, on the phone)", onClose) {
+        SwitchRow("Show on the plot", view.showMeasurements) { v -> vm.updateView { it.copy(showMeasurements = v) } }
+        FlowRow {
+            for (m in Measurement.entries) {
+                val on = m in view.measurements
+                Choice(m.label, on) {
+                    vm.updateView { v -> v.copy(measurements = if (on) v.measurements - m else v.measurements + m) }
+                }
+            }
+        }
+        p?.measurements?.toSortedMap()?.forEach { (ch, set) ->
+            SectionTitle(chName(ch))
+            FlowRow {
+                for (m in Measurement.entries) {
+                    Text("${m.label} ${Units.format(set[m], m.unit, 4)}   ", color = Palette.channel(ch), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DisplayPanel(vm: AppViewModel, onClose: () -> Unit) {
+    val view by vm.view.collectAsState()
+    val processing by vm.processing.collectAsState()
+    val reference by vm.reference.collectAsState()
+    Panel("Display and processing", onClose) {
+        SwitchRow("sin(x)/x reconstruction when zoomed in", view.sinc) { v -> vm.updateView { it.copy(sinc = v) } }
+        ChoiceRow("Persistence (afterglow)", listOf(0, 4, 8, 16, 32), view.persistence, { if (it == 0) "Off" else "$it" }) { n -> vm.updateView { it.copy(persistence = n) } }
+        ChoiceRow("Averaging", listOf(1, 2, 4, 8, 16, 64), processing.averaging, { if (it == 1) "Off" else "$it" }) { n -> vm.updateProcessing { it.copy(averaging = n) } }
+        ChoiceRow("Points per channel", listOf(1024, 4096, 16384, 65536), view.resolution, { if (it >= 1024) "${it / 1024}K" else "$it" }) { n -> vm.updateView { it.copy(resolution = n) } }
+        SwitchRow("Record overview strip", view.showOverview) { v -> vm.updateView { it.copy(showOverview = v) } }
+        SwitchRow("Signal hints", view.showInsight) { v -> vm.updateView { it.copy(showInsight = v) } }
+        SwitchRow("Multimeter reading on the scope", view.meterOverlay) { v -> vm.updateView { it.copy(meterOverlay = v) } }
+        SectionTitle("Reference waveform")
+        FlowRow {
+            ActionButton("Capture REF") { vm.captureReference() }
+            if (reference.isNotEmpty()) ActionButton("Clear REF", Palette.bad) { vm.clearReference() }
+        }
+        Text("More points give finer FFT and decoding, at a lower frame rate over Wi-Fi.", color = Palette.textDim, fontSize = 12.sp)
+    }
+}

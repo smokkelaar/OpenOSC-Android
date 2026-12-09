@@ -73,6 +73,8 @@ class DemoInstrument(
     val signalFrequency1 = 1000.0
     val signalFrequency2 = 5000.0
 
+    private val extras = DemoExtras({ clock() / 1_000_000 }, random, ::screenBmp, ::captureCsv)
+
     // ---------------------------------------------------------------- transport
 
     override suspend fun write(data: ByteArray) {
@@ -349,7 +351,7 @@ class DemoInstrument(
             "SYST:ERR" -> reply(errors.removeFirstOrNull() ?: "0,\"No error\"")
             "SYST:CAP" -> reply(
                 "MODEL=ZT703S,FW=demo,CHAN=2,REC=$memDepth,GEN=DAC,DMM=6000,INTL=SEL,PAR=1," +
-                    "DATA=WAVE;ENV;VIEW;MEAS,CAL=ZERO;GAIN",
+                    "DATA=WAVE;ENV;VIEW;MEAS;BODE;BODECTL,CAL=ZERO;GAIN",
             )
             "SYST:PAR" -> if (query) reply(if (parallel) "1" else "0") else parallel = bArg() ?: parallel
             "SYST:REM" -> reply("0")
@@ -482,6 +484,7 @@ class DemoInstrument(
             "SOUR:PULS:DCYC" -> if (query) reply(num(genDuty)) else dArg()?.let { genDuty = it.coerceIn(1.0, 99.0) }
             "OUTP" -> if (query) reply(if (genOn) "1" else "0") else genOn = bArg() ?: genOn
             else -> {
+                if (extras.handle(h, query, arg, ::reply, ::replyBlock, ::error)) return
                 if (h.startsWith("DMM:CONF:") || h.startsWith("CONF:")) {
                     dmmFunction = when {
                         h.contains("VOLT:AC") -> "VOLT AC"
@@ -501,6 +504,70 @@ class DemoInstrument(
                 if (query) reply("NAN")
             }
         }
+    }
+
+    /** The instrument's screen as the firmware sends it for DISP:DATA?: a 320×240 24-bit BMP. */
+    private fun screenBmp(): ByteArray {
+        val w = 320
+        val hgt = 240
+        val px = IntArray(w * hgt) { 0x101418 }
+        fun dot(x: Int, y: Int, c: Int) {
+            if (x in 0 until w && y in 0 until hgt) px[y * w + x] = c
+        }
+        val top = 20
+        val plotH = 200
+        for (x in 0 until w) for (y in top until top + plotH) {
+            if (x % 32 == 0 || (y - top) % 25 == 0) px[y * w + x] = 0x2A3440
+        }
+        val rec = held ?: currentRecord()
+        val colors = intArrayOf(0xFFD54F, 0x4DD0E1)
+        for (c in 0..1) {
+            if (!chOn[c]) continue
+            val v = rec[c]
+            val perDiv = chScale[c]
+            var lastY = -1
+            for (x in 0 until w) {
+                val i = (x.toLong() * v.size / w).toInt()
+                val y = top + plotH / 2 - ((v[i] + chOffset[c]) / perDiv * 25).roundToInt()
+                val yc = y.coerceIn(top, top + plotH - 1)
+                if (lastY >= 0) {
+                    for (yy in min(lastY, yc)..max(lastY, yc)) dot(x, yy, colors[c])
+                } else {
+                    dot(x, yc, colors[c])
+                }
+                lastY = yc
+            }
+        }
+        for (x in 0 until w) for (y in 0 until top) px[y * w + x] = 0x1B2430
+        for (x in 0 until w) for (y in top + plotH until hgt) px[y * w + x] = 0x1B2430
+        val rowBytes = w * 3
+        val size = 54 + rowBytes * hgt
+        val bmp = java.nio.ByteBuffer.allocate(size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        bmp.put('B'.code.toByte()).put('M'.code.toByte()).putInt(size).putInt(0).putInt(54)
+        bmp.putInt(40).putInt(w).putInt(hgt).putShort(1).putShort(24).putInt(0).putInt(rowBytes * hgt)
+        bmp.putInt(2835).putInt(2835).putInt(0).putInt(0)
+        for (y in hgt - 1 downTo 0) {
+            for (x in 0 until w) {
+                val c = px[y * w + x]
+                bmp.put((c and 0xFF).toByte()).put((c shr 8 and 0xFF).toByte()).put((c shr 16 and 0xFF).toByte())
+            }
+        }
+        return bmp.array()
+    }
+
+    /** A waveform export as the instrument writes it to CAPTURES. */
+    private fun captureCsv(): String {
+        val rec = held ?: currentRecord()
+        val dt = sampleInterval()
+        val t0 = recordStart()
+        val sb = StringBuilder("time_s,ch1_V,ch2_V\n")
+        val step = max(1, rec[0].size / 2000)
+        var i = 0
+        while (i < rec[0].size) {
+            sb.append(String.format(Locale.ROOT, "%.9e,%.4f,%.4f\n", t0 + i * dt, rec[0][i], rec[1][i]))
+            i += step
+        }
+        return sb.toString()
     }
 
     private fun rolling() = rollAllowed && timeScale >= 0.2 && sweep == "AUTO"

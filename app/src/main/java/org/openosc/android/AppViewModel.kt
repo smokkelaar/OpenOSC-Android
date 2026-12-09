@@ -1,0 +1,291 @@
+package org.openosc.android
+
+import android.app.Application
+import android.content.Context
+import android.hardware.usb.UsbManager
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.openosc.android.meter.MeterAssistant
+import org.openosc.android.transport.TcpTransport
+import org.openosc.android.transport.UsbCdcTransport
+import org.openosc.android.transport.UsbPermission
+import org.openosc.core.analysis.CsvTrace
+import org.openosc.core.analysis.FrameProcessor
+import org.openosc.core.analysis.ProcessedFrame
+import org.openosc.core.analysis.ProcessingOptions
+import org.openosc.core.bode.BodeControl
+import org.openosc.core.demo.DemoInstrument
+import org.openosc.core.dmm.MeterControl
+import org.openosc.core.dsp.Measurement
+import org.openosc.core.files.FileStore
+import org.openosc.core.gen.GeneratorControl
+import org.openosc.core.model.Frame
+import org.openosc.core.scope.ScopeEngine
+import org.openosc.core.scpi.ScpiSession
+import org.openosc.core.scpi.Transport
+
+sealed class Connection {
+    data object Idle : Connection()
+    data class Connecting(val what: String) : Connection()
+    data class Connected(val description: String, val demo: Boolean) : Connection()
+    data class Failed(val message: String) : Connection()
+}
+
+enum class CursorMode { OFF, TIME, VOLTAGE, BOTH }
+
+/** Display-side options (no effect on the instrument). */
+data class ViewOptions(
+    val sinc: Boolean = true,
+    val persistence: Int = 0,
+    val cursors: CursorMode = CursorMode.OFF,
+    val cursorT1: Float = 0.3f,
+    val cursorT2: Float = 0.7f,
+    val cursorV1: Float = 0.35f,
+    val cursorV2: Float = 0.65f,
+    val cursorChannel: Int = 1,
+    val selectedChannel: Int = 1,
+    val measurements: List<Measurement> = listOf(Measurement.FREQ, Measurement.VPP, Measurement.RMS, Measurement.DUTY),
+    val showMeasurements: Boolean = true,
+    val mathScale: Double = 0.0,
+    val mathOffset: Double = 0.0,
+    val showOverview: Boolean = true,
+    val meterOverlay: Boolean = false,
+    val resolution: Int = 4096,
+    val showInsight: Boolean = true,
+    val reference: Boolean = false,
+)
+
+/** A frozen copy of a trace shown behind the live one (REF). */
+class ReferenceTrace(val channel: Int, val t0: Double, val dt: Double, val v: FloatArray)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = app.getSharedPreferences("openosc", Context.MODE_PRIVATE)
+
+    private val _connection = MutableStateFlow<Connection>(Connection.Idle)
+    val connection: StateFlow<Connection> = _connection
+
+    private val _engine = MutableStateFlow<ScopeEngine?>(null)
+    val engine: StateFlow<ScopeEngine?> = _engine
+    private val _meter = MutableStateFlow<MeterControl?>(null)
+    val meter: StateFlow<MeterControl?> = _meter
+    private val _generator = MutableStateFlow<GeneratorControl?>(null)
+    val generator: StateFlow<GeneratorControl?> = _generator
+    private val _session = MutableStateFlow<ScpiSession?>(null)
+    val session: StateFlow<ScpiSession?> = _session
+    private val _bode = MutableStateFlow<BodeControl?>(null)
+    val bode: StateFlow<BodeControl?> = _bode
+    private val _files = MutableStateFlow<FileStore?>(null)
+    val files: StateFlow<FileStore?> = _files
+
+    /** Spoken readings, auto-capture, continuity alert, statistics and logging for the DMM. */
+    val assistant = MeterAssistant(app, viewModelScope)
+
+    val processing = MutableStateFlow(ProcessingOptions())
+    val view = MutableStateFlow(ViewOptions(resolution = prefs.getInt("resolution", 4096), sinc = prefs.getBoolean("sinc", true)))
+
+    private val _processed = MutableStateFlow<ProcessedFrame?>(null)
+    val processed: StateFlow<ProcessedFrame?> = _processed
+
+    /** Local view window (seconds, trigger-relative) while stopped; null follows the instrument. */
+    val localWindow = MutableStateFlow<Pair<Double, Double>?>(null)
+
+    val reference = MutableStateFlow<List<ReferenceTrace>>(emptyList())
+
+    private val _log = MutableStateFlow<List<String>>(emptyList())
+    val log: StateFlow<List<String>> = _log
+
+    val lastHost = MutableStateFlow(prefs.getString("host", "192.168.4.1") ?: "192.168.4.1")
+
+    private var linkScope: CoroutineScope? = null
+    private var connectJob: Job? = null
+    private val processor = FrameProcessor()
+
+    init {
+        viewModelScope.launch {
+            val frames = _engine.flatMapLatest { e -> e?.frame ?: flowOf<Frame?>(null) }
+            combine(frames, processing) { f, o -> f to o }.conflate().collectLatest { (f, o) ->
+                if (f == null) {
+                    _processed.value = null
+                    return@collectLatest
+                }
+                _processed.value = withContext(Dispatchers.Default) {
+                    try {
+                        processor.process(f, o)
+                    } catch (e: Exception) {
+                        appendLog("! processing: ${e.message}")
+                        null
+                    }
+                }
+            }
+        }
+    }
+
+    fun connectDemo() = connect("Demo") { DemoInstrument() }
+
+    fun connectWifi(host: String) {
+        val h = host.trim()
+        prefs.edit().putString("host", h).apply()
+        lastHost.value = h
+        connect("Wi-Fi $h") { TcpTransport.connect(h) }
+    }
+
+    fun connectUsb() {
+        val ctx = getApplication<Application>()
+        val manager = ctx.getSystemService(Context.USB_SERVICE) as UsbManager
+        val device = UsbCdcTransport.findDevice(manager)
+        if (device == null) {
+            _connection.value = Connection.Failed("No OpenOSC instrument on USB. Connect it with a USB-C cable (OTG).")
+            return
+        }
+        connect("USB") {
+            if (!UsbPermission.request(ctx, manager, device)) throw IllegalStateException("USB access was not allowed")
+            UsbCdcTransport.open(manager, device)
+        }
+    }
+
+    fun usbAvailable(): Boolean {
+        val manager = getApplication<Application>().getSystemService(Context.USB_SERVICE) as? UsbManager ?: return false
+        return UsbCdcTransport.findDevice(manager) != null
+    }
+
+    private fun connect(label: String, open: suspend () -> Transport) {
+        disconnect()
+        _connection.value = Connection.Connecting(label)
+        connectJob = viewModelScope.launch {
+            try {
+                val transport = withContext(Dispatchers.IO) { open() }
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+                linkScope = scope
+                val session = ScpiSession(transport)
+                _session.value = session
+                scope.launch { session.log.collect { appendLog(it) } }
+                scope.launch { session.errors.collect { appendLog("! $it") } }
+                val engine = ScopeEngine(session, scope)
+                engine.pointsCap = view.value.resolution
+                _engine.value = engine
+                _meter.value = MeterControl(session, scope)
+                _generator.value = GeneratorControl(session, scope)
+                _bode.value = BodeControl(session, scope)
+                _files.value = FileStore(session)
+                assistant.attach(_meter.value!!)
+                engine.start()
+                _connection.value = Connection.Connected(transport.description, transport is DemoInstrument)
+                scope.launch {
+                    engine.state.collect { st ->
+                        if (st is org.openosc.core.scope.EngineState.Failed) {
+                            _connection.value = Connection.Failed(st.message)
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _connection.value = Connection.Failed(e.message ?: e.javaClass.simpleName)
+                appendLog("! connect failed: ${e.message}")
+            }
+        }
+    }
+
+    fun disconnect() {
+        connectJob?.cancel()
+        assistant.detach()
+        _generator.value?.stopSweep()
+        _bode.value?.stop()
+        _meter.value?.stop()
+        _engine.value?.stop()
+        _session.value?.let { s ->
+            // Leave parallel mode as we found it on the instrument's side: best effort.
+            try {
+                s.close()
+            } catch (_: Exception) {
+            }
+        }
+        linkScope?.cancel()
+        linkScope = null
+        _engine.value = null
+        _meter.value = null
+        _generator.value = null
+        _bode.value = null
+        _files.value = null
+        _session.value = null
+        _processed.value = null
+        localWindow.value = null
+        processor.resetAveraging()
+        if (_connection.value !is Connection.Failed) _connection.value = Connection.Idle
+    }
+
+    fun clearFailure() {
+        if (_connection.value is Connection.Failed) {
+            disconnect()
+            _connection.value = Connection.Idle
+        }
+    }
+
+    fun updateView(change: (ViewOptions) -> ViewOptions) {
+        val old = view.value
+        val v = change(old)
+        view.value = v
+        if (v.resolution != old.resolution) {
+            _engine.value?.pointsCap = v.resolution
+            prefs.edit().putInt("resolution", v.resolution).apply()
+        }
+        if (v.sinc != old.sinc) prefs.edit().putBoolean("sinc", v.sinc).apply()
+    }
+
+    fun updateProcessing(change: (ProcessingOptions) -> ProcessingOptions) {
+        processing.value = change(processing.value)
+    }
+
+    fun captureReference() {
+        val p = _processed.value ?: return
+        reference.value = p.traces.values.filter { it.channel in 1..2 }.map { ReferenceTrace(it.channel, it.t0, it.dt, it.samples().copyOf()) }
+        updateView { it.copy(reference = true) }
+    }
+
+    /** Shows waveforms from a CSV file (a meter capture or an earlier export) as REF traces. */
+    fun loadReference(traces: List<CsvTrace>): Int {
+        val refs = traces.filter { it.channel in 1..2 }.map { ReferenceTrace(it.channel, it.t0, it.dt, it.v) }
+        reference.value = refs
+        updateView { it.copy(reference = refs.isNotEmpty()) }
+        return refs.size
+    }
+
+    fun clearReference() {
+        reference.value = emptyList()
+        updateView { it.copy(reference = false) }
+    }
+
+    fun appendLog(line: String) {
+        val cur = _log.value
+        _log.value = if (cur.size >= 400) cur.drop(100) + line else cur + line
+    }
+
+    /** Keeps the DMM polling while something needs it (meter screen, overlay or a running log). */
+    fun meterNeeded(screenVisible: Boolean) {
+        val m = _meter.value ?: return
+        if (screenVisible || view.value.meterOverlay || assistant.options.value.logging) m.start() else m.stop()
+    }
+
+    override fun onCleared() {
+        assistant.release()
+        disconnect()
+        super.onCleared()
+    }
+}

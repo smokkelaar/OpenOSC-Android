@@ -288,7 +288,17 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
     }
 
     private suspend fun controlLoop() {
-        for (c in controls) {
+        val pending = ArrayDeque<Control>()
+        while (true) {
+            if (pending.isEmpty()) pending.addLast(controls.receive())
+            // Drain whatever queued up meanwhile; a burst of the same setting (a drag) collapses
+            // to its newest value.
+            while (true) pending.addLast(controls.tryReceive().getOrNull() ?: break)
+            val c = pending.removeFirst()
+            if (c is Control.Cmd) {
+                val next = pending.firstOrNull()
+                if (next is Control.Cmd && header(next.text) == header(c.text)) continue
+            }
             try {
                 when (c) {
                     is Control.Cmd -> {
@@ -308,6 +318,8 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
             }
         }
     }
+
+    private fun header(cmd: String): String = cmd.substringBefore(' ').uppercase()
 
     // ------------------------------------------------------------------ acquisition
 

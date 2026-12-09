@@ -75,6 +75,49 @@ object Units {
         return String.format(java.util.Locale.ROOT, "%.${decimals}f %s%s", scaled, prefix, unit)
     }
 
+    /**
+     * Reads what a person types: "1.5k", "2 MHz", "100m", "4u7", "0,5". The unit letters after
+     * the prefix are ignored. Returns null when it is not a number.
+     */
+    fun parse(text: String): Double? {
+        var t = text.trim().replace(',', '.').replace("µ", "u").replace(" ", "")
+        if (t.isEmpty()) return null
+        // "4k7" style: the prefix as the decimal point.
+        Regex("^([0-9]+)([pnumkMG])([0-9]+)$").find(t)?.let { m ->
+            t = m.groupValues[1] + "." + m.groupValues[3] + m.groupValues[2]
+        }
+        val m = Regex("^([-+]?[0-9]*\\.?[0-9]+(?:[eE][-+]?[0-9]+)?)([a-zA-Z%°Ω]*)$").find(t) ?: return null
+        val v = m.groupValues[1].toDoubleOrNull() ?: return null
+        val rest = m.groupValues[2]
+        val mult = when {
+            rest.isEmpty() -> 1.0
+            rest.startsWith("p") -> 1e-12
+            rest.startsWith("n") -> 1e-9
+            rest.startsWith("u") -> 1e-6
+            rest.startsWith("M") -> 1e6
+            rest.startsWith("m") -> 1e-3
+            rest.startsWith("k") || rest.startsWith("K") -> 1e3
+            rest.startsWith("G") -> 1e9
+            else -> 1.0
+        }
+        return v * mult
+    }
+
+    /** The next value on a 1-2-5 ladder, up ([dir] > 0) or down. */
+    fun step125(value: Double, dir: Int): Double {
+        val v = if (value > 0) value else 1.0
+        val decade = Math.pow(10.0, floor(log10(v)))
+        val mant = v / decade
+        val ladder = doubleArrayOf(1.0, 2.0, 5.0, 10.0)
+        return if (dir > 0) {
+            val next = ladder.firstOrNull { it > mant * 1.0001 } ?: 10.0
+            next * decade
+        } else {
+            val prev = ladder.lastOrNull { it < mant * 0.9999 } ?: 0.5
+            prev * decade
+        }
+    }
+
     /** SCPI number text without locale surprises. */
     fun scpi(value: Double): String = String.format(java.util.Locale.ROOT, "%.6g", value)
 }

@@ -1,0 +1,120 @@
+package org.openosc.core
+
+import org.openosc.core.dmm.LoggedReading
+import org.openosc.core.dmm.MeterCsv
+import org.openosc.core.dmm.MeterFunction
+import org.openosc.core.dmm.RunningStats
+import org.openosc.core.dmm.Speech
+import org.openosc.core.dmm.StableDetector
+import org.openosc.core.gen.sweepFrequency
+import java.time.ZoneOffset
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class MeterToolsTest {
+    @Test
+    fun runningStats() {
+        val s = RunningStats()
+        listOf(1.0, 2.0, 3.0, 4.0).forEach(s::add)
+        assertEquals(4, s.count)
+        assertEquals(1.0, s.min)
+        assertEquals(4.0, s.max)
+        assertEquals(2.5, s.mean, 1e-12)
+        assertEquals(1.2909944, s.stdDev, 1e-6)
+        s.reset()
+        assertEquals(0, s.count)
+    }
+
+    @Test
+    fun stableDetectorCapturesEachTestPointOnce() {
+        val d = StableDetector(window = 3, relTol = 0.002)
+        val got = mutableListOf<Double>()
+        val series = listOf(0.1, 2.0, 3.29, 3.30, 3.30, 3.30, 3.30, 3.30, null, 5.0, 5.0, 5.001, 5.0)
+        for (v in series) d.offer(v)?.let { got += it }
+        assertEquals(2, got.size)
+        assertEquals(3.30, got[0], 0.01)
+        assertEquals(5.0, got[1], 0.01)
+    }
+
+    @Test
+    fun stableDetectorRearmsOnABigChange() {
+        val d = StableDetector(window = 2)
+        assertEquals(1.0, d.offer(1.0) ?: d.offer(1.0))
+        assertNull(d.offer(1.0))
+        d.offer(2.0)
+        assertEquals(2.0, d.offer(2.0))
+    }
+
+    @Test
+    fun speechAndCsv() {
+        assertEquals("3.298 volts", Speech.say(MeterFunction.VDC, 3.2984, false))
+        assertEquals("4.698 kilo ohms", Speech.say(MeterFunction.OHM, 4698.0, false))
+        assertEquals("100.4 nano farads", Speech.say(MeterFunction.CAP, 100.4e-9, false))
+        assertEquals("overload", Speech.say(MeterFunction.OHM, null, true))
+        val csv = MeterCsv.toCsv(
+            listOf(LoggedReading(0L, MeterFunction.VDC, 1.5), LoggedReading(1500L, MeterFunction.VDC, null, "lifted, probe")),
+            ZoneOffset.UTC,
+        )
+        val lines = csv.trim().lines()
+        assertEquals(3, lines.size)
+        assertEquals("1970-01-01T00:00:00.000Z,0,0.000,V DC,1.50000,V,", lines[1])
+        assertTrue(lines[2].endsWith("OL,V,lifted; probe"))
+    }
+
+    @Test
+    fun sweepSteps() {
+        assertEquals(10.0, sweepFrequency(10.0, 10_000.0, 0, 4, true), 1e-9)
+        assertEquals(100.0, sweepFrequency(10.0, 10_000.0, 1, 4, true), 1e-6)
+        assertEquals(10_000.0, sweepFrequency(10.0, 10_000.0, 3, 4, true), 1e-6)
+        assertEquals(50.0, sweepFrequency(0.0, 100.0, 1, 3, false), 1e-9)
+    }
+}
+
+class UnitsParseTest {
+    @Test
+    fun parsesWhatPeopleType() {
+        val u = org.openosc.core.scope.Units
+        assertEquals(1500.0, u.parse("1.5k")!!, 1e-9)
+        assertEquals(2e6, u.parse("2 MHz")!!, 1e-3)
+        assertEquals(0.1, u.parse("100m")!!, 1e-12)
+        assertEquals(4.7e-6, u.parse("4u7")!!, 1e-15)
+        assertEquals(4700.0, u.parse("4k7")!!, 1e-9)
+        assertEquals(0.5, u.parse("0,5")!!, 1e-12)
+        assertEquals(1e-3, u.parse("1mHz")!!, 1e-12)
+        assertEquals(250.0, u.parse("250")!!, 1e-12)
+        assertEquals(null, u.parse("abc"))
+        assertEquals(2000.0, u.step125(1000.0, 1), 1e-9)
+        assertEquals(500.0, u.step125(1000.0, -1), 1e-9)
+        assertEquals(5.0, u.step125(2.0, 1), 1e-9)
+        assertEquals(10.0, u.step125(5.0, 1), 1e-9)
+        assertEquals(2.0, u.step125(3.0, -1), 1e-9)
+    }
+}
+
+class CsvIoTest {
+    @Test
+    fun frameCsvRoundTrip() {
+        val t1 = org.openosc.core.analysis.DisplayTrace(1, -1e-3, 1e-6, floatArrayOf(0f, 1f, 2f, 3f), null)
+        val t2 = org.openosc.core.analysis.DisplayTrace(2, -1e-3, 1e-6, floatArrayOf(0f, 0f, 1f, 1f), floatArrayOf(1f, 1f, 2f, 2f))
+        val csv = org.openosc.core.analysis.CsvIo.frameToCsv(mapOf(1 to t1, 2 to t2))
+        val lines = csv.trim().lines()
+        assertEquals("time_s,CH1_V,CH2_min_V,CH2_max_V", lines[0])
+        assertEquals(5, lines.size)
+        val back = org.openosc.core.analysis.CsvIo.parseCapture(csv)
+        assertEquals(listOf(1, 2), back.map { it.channel })
+        assertEquals(1e-6, back[0].dt, 1e-12)
+        assertEquals(-1e-3, back[0].t0, 1e-12)
+        assertEquals(3f, back[0].v[3])
+    }
+
+    @Test
+    fun parsesForeignCsvWithHeaderAndComments() {
+        val text = "# exported\nTime;Channel 1\n0;0.5\n0.001;0.6\n0.002;0.7\n"
+        val t = org.openosc.core.analysis.CsvIo.parseCapture(text)
+        assertEquals(1, t.size)
+        assertEquals(1, t[0].channel)
+        assertEquals(0.001, t[0].dt, 1e-12)
+    }
+}
