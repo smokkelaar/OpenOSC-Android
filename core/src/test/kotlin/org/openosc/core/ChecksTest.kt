@@ -67,3 +67,14 @@ class ChecksTest {
         assertEquals(V.WARN, C.bounceResult(b, true).verdict)
     }
 }
+
+class ReportTest {
+    @Test
+    fun linesWithoutAFrame() {
+        val s = org.openosc.core.model.ScopeSettings()
+        val lines = org.openosc.core.analysis.Report.lines(null, s, listOf(M.FREQ), "2026-12-09 23:00", "ZT703S")
+        assertEquals("OpenOSC  ·  ZT703S  ·  2026-12-09 23:00", lines[0])
+        assertTrue(lines[1].startsWith("1.00 ms/div"), lines[1])
+        assertTrue(lines.any { it.startsWith("CH2 ") && it.contains("V/div DC") }, lines.toString())
+    }
+}

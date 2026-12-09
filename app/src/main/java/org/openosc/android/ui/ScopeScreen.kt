@@ -99,9 +99,13 @@ fun ScopeScreen(vm: AppViewModel) {
     fun snapshot(share: Boolean) {
         uiScope.launch {
             try {
-                val bmp = plotLayer.toImageBitmap().asAndroidBitmap()
+                val plot = plotLayer.toImageBitmap().asAndroidBitmap()
+                val stampText = java.text.DateFormat.getDateTimeInstance().format(java.util.Date())
+                val lines = org.openosc.core.analysis.Report.lines(processed, settings, view.measurements, stampText, e.info.value?.model)
                 val out = java.io.ByteArrayOutputStream()
-                withContext(Dispatchers.Default) { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out) }
+                withContext(Dispatchers.Default) {
+                    ReportImage.withFooter(plot, lines).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                }
                 val name = "openosc-scope-${stamp()}.png"
                 if (share) {
                     shareBytes(context, name, "image/png", out.toByteArray())?.let { snapNote = "Share failed: $it" }
