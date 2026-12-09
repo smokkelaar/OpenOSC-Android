@@ -16,6 +16,8 @@ concurrency:
 
 jobs:
   build:
+    # A pull request from a branch of this repository is already built by its push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

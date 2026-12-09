@@ -3,6 +3,7 @@
 package org.openosc.android.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.openosc.android.AppViewModel
 import org.openosc.android.CursorMode
+import org.openosc.android.TrendTarget
 import org.openosc.core.analysis.DecoderConfig
 import org.openosc.core.analysis.MATH_CHANNEL
 import org.openosc.core.analysis.PowerConfig
@@ -54,7 +57,7 @@ import org.openosc.core.scope.ScopeEngine
 import org.openosc.core.scope.Units
 import kotlin.math.max
 
-private enum class ScopePanel { CH1, CH2, TRIG, MATH, FFT, DECODE, CURSOR, MEAS, POWER, DISPLAY }
+private enum class ScopePanel { CH1, CH2, TRIG, MATH, FFT, DECODE, CURSOR, MEAS, POWER, CAPTURE, DISPLAY }
 
 @Composable
 fun ScopeScreen(vm: AppViewModel) {
@@ -64,7 +67,13 @@ fun ScopeScreen(vm: AppViewModel) {
     val status by e.status.collectAsState()
     val stats by e.stats.collectAsState()
     val overview by e.overview.collectAsState()
-    val processed by vm.processed.collectAsState()
+    val live by vm.processed.collectAsState()
+    val frozen by vm.frozen.collectAsState()
+    val historyIndex by vm.historyIndex.collectAsState()
+    val historySize by vm.historySize.collectAsState()
+    val maskStats by vm.maskStats.collectAsState()
+    val maskOn by vm.mask.collectAsState()
+    val processed = frozen ?: live
     val view by vm.view.collectAsState()
     val processing by vm.processing.collectAsState()
     val localWindow by vm.localWindow.collectAsState()
@@ -156,6 +165,19 @@ fun ScopeScreen(vm: AppViewModel) {
     fun PlotArea(m: Modifier) {
         Column(m) {
             StatusBar(s, st, stats.framesPerSecond, rolling, stopped && localWindow != null)
+            if (historyIndex != null || (maskOn.enabled && maskStats.tested > 0)) {
+                Row(Modifier.fillMaxWidth().background(Palette.surfaceHigh).padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    historyIndex?.let { i ->
+                        Tag("HISTORY ${i + 1}/$historySize", Palette.warn)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Live", color = Palette.accent, fontSize = 12.sp, modifier = Modifier.clickable { vm.showHistory(null) }.padding(4.dp))
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    if (maskOn.enabled && maskStats.tested > 0) {
+                        Tag("MASK ${maskStats.failed} fail / ${maskStats.tested}", if (maskStats.failed > 0) Palette.bad else Palette.ok)
+                    }
+                }
+            }
             if (view.showOverview && overview != null) {
                 OverviewStrip(
                     overview = overview,
@@ -236,6 +258,7 @@ fun ScopeScreen(vm: AppViewModel) {
                         ScopePanel.CURSOR -> CursorPanel(vm) { panel = null }
                         ScopePanel.MEAS -> MeasurePanel(vm, processed) { panel = null }
                         ScopePanel.POWER -> PowerPanel(vm, processed) { panel = null }
+                        ScopePanel.CAPTURE -> CapturePanel(vm) { panel = null }
                         ScopePanel.DISPLAY -> DisplayPanel(vm) { panel = null }
                     }
                 }
@@ -261,6 +284,7 @@ fun ScopeScreen(vm: AppViewModel) {
             Choice("Cursors", panel == ScopePanel.CURSOR || view.cursors != CursorMode.OFF, Palette.cursor) { toggle(ScopePanel.CURSOR) }
             Choice("Measure", panel == ScopePanel.MEAS) { toggle(ScopePanel.MEAS) }
             Choice("Power", panel == ScopePanel.POWER || processing.power != null, Palette.warn) { toggle(ScopePanel.POWER) }
+            Choice("History & mask", panel == ScopePanel.CAPTURE || historyIndex != null || maskOn.enabled, Palette.cursor) { toggle(ScopePanel.CAPTURE) }
             Choice("Display", panel == ScopePanel.DISPLAY) { toggle(ScopePanel.DISPLAY) }
         }
     }
@@ -534,8 +558,35 @@ private fun CursorPanel(vm: AppViewModel, onClose: () -> Unit) {
 @Composable
 private fun MeasurePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
     val view by vm.view.collectAsState()
+    val target by vm.trendTarget.collectAsState()
+    val trend by vm.trend.collectAsState()
     Panel("Measurements (all samples, on the phone)", onClose) {
         SwitchRow("Show on the plot", view.showMeasurements) { v -> vm.updateView { it.copy(showMeasurements = v) } }
+        SectionTitle("Follow one measurement over time")
+        FlowRow {
+            Choice("Off", target == null) { vm.setTrend(null) }
+            for (ch in listOf(1, 2)) for (m in view.measurements) {
+                val t = TrendTarget(ch, m)
+                Choice("CH$ch ${m.label}", target == t, Palette.channel(ch)) { vm.setTrend(t) }
+            }
+        }
+        target?.let { t ->
+            if (trend.size >= 2) {
+                TrendChart(trend, t.measurement.unit, Modifier.fillMaxWidth().height(110.dp))
+                val vals = trend.map { it.second }
+                val mean = vals.average()
+                val sd = kotlin.math.sqrt(vals.sumOf { (it - mean) * (it - mean) } / (vals.size - 1).coerceAtLeast(1))
+                Text(
+                    "min ${Units.format(vals.min(), t.measurement.unit, 5)}  max ${Units.format(vals.max(), t.measurement.unit, 5)}  mean ${Units.format(mean, t.measurement.unit, 5)}  σ ${Units.format(sd, t.measurement.unit, 3)}  n ${vals.size}",
+                    color = Palette.textDim,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                )
+            } else {
+                Text("Collecting…", color = Palette.textDim, fontSize = 12.sp)
+            }
+        }
+        SectionTitle("Shown measurements")
         FlowRow {
             for (m in Measurement.entries) {
                 val on = m in view.measurements
@@ -618,6 +669,59 @@ private fun PowerPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit
                 )
             }
             Text("Safety: measure mains only with suitable isolated probes and a rated current clamp.", color = Palette.bad, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun CapturePanel(vm: AppViewModel, onClose: () -> Unit) {
+    val size by vm.historySize.collectAsState()
+    val index by vm.historyIndex.collectAsState()
+    val mask by vm.mask.collectAsState()
+    val stats by vm.maskStats.collectAsState()
+    val reference by vm.reference.collectAsState()
+    Panel("History and mask test", onClose) {
+        SectionTitle("History: the last ${AppViewModel.HISTORY_FRAMES} frames stay on the phone")
+        if (size == 0) {
+            Text("No frames yet.", color = Palette.textDim, fontSize = 12.sp)
+        } else {
+            val i = index ?: (size - 1)
+            Slider(
+                value = i.toFloat(),
+                onValueChange = { vm.showHistory(it.toInt().coerceIn(0, size - 1)) },
+                valueRange = 0f..(size - 1).coerceAtLeast(1).toFloat(),
+                steps = (size - 2).coerceAtLeast(0),
+            )
+            FlowRow {
+                SmallButton("◀") { vm.showHistory((i - 1).coerceAtLeast(0)) }
+                Spacer(Modifier.width(6.dp))
+                SmallButton("▶") { vm.showHistory((i + 1).coerceAtMost(size - 1)) }
+                Spacer(Modifier.width(6.dp))
+                ActionButton(if (index == null) "Live" else "Back to live") { vm.showHistory(null) }
+                ActionButton("Clear", Palette.bad) { vm.clearHistory() }
+            }
+            Text(if (index == null) "Showing live. Drag to look back." else "Frame ${i + 1} of $size", color = Palette.textDim, fontSize = 12.sp)
+        }
+
+        SectionTitle("Mask test against REF")
+        if (reference.isEmpty()) {
+            Text("Capture a reference first (Display → Capture REF), or load a CSV as REF under Tools.", color = Palette.textDim, fontSize = 12.sp)
+        }
+        SwitchRow("Test every frame against REF", mask.enabled) { on ->
+            vm.mask.value = mask.copy(enabled = on)
+            vm.resetMask()
+        }
+        ChoiceRow("Tolerance", listOf(0.2, 0.4, 0.8, 1.5), mask.toleranceDiv, { "± $it div" }) { t -> vm.mask.value = mask.copy(toleranceDiv = t) }
+        SwitchRow("Stop on the first failure (keeps the glitch)", mask.stopOnFail) { v -> vm.mask.value = mask.copy(stopOnFail = v) }
+        SwitchRow("Beep and vibrate on failure", mask.beep) { v -> vm.mask.value = mask.copy(beep = v) }
+        if (stats.tested > 0) {
+            Text(
+                "${stats.tested} frames tested, ${stats.failed} failed" +
+                    (stats.last?.let { r -> ". Last: ${r.outside} of ${r.checked} points outside, worst ${"%.2f".format(r.worstDiv)} div" + (r.worstAt?.let { t -> " at ${Units.format(t, "s", 3)}" } ?: "") } ?: ""),
+                color = if (stats.failed > 0) Palette.bad else Palette.ok,
+                fontSize = 12.sp,
+            )
+            ActionButton("Reset counts") { vm.resetMask() }
         }
     }
 }

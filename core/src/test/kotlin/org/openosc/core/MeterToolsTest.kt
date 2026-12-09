@@ -139,3 +139,23 @@ class PowerTest {
         assertEquals(4, r.periods)
     }
 }
+
+class MaskTestTest {
+    @Test
+    fun passesTheSameWaveAndCatchesAGlitch() {
+        val n = 1000
+        val dt = 1e-6
+        val wave = FloatArray(n) { kotlin.math.sin(2 * Math.PI * it / 250).toFloat() }
+        val ref = org.openosc.core.analysis.MaskReference(1, 0.0, dt, wave)
+        val same = org.openosc.core.analysis.DisplayTrace(1, 0.0, dt, wave.copyOf(), null)
+        val ok = org.openosc.core.analysis.MaskTest.check(mapOf(1 to same), listOf(ref), { 0.5 }, 0.2)!!
+        assertTrue(ok.pass)
+        assertEquals(n, ok.checked)
+        val glitch = wave.copyOf().also { it[600] += 0.5f }
+        val bad = org.openosc.core.analysis.MaskTest.check(mapOf(1 to org.openosc.core.analysis.DisplayTrace(1, 0.0, dt, glitch, null)), listOf(ref), { 0.5 }, 0.2)!!
+        assertTrue(!bad.pass)
+        assertEquals(1, bad.outside)
+        assertEquals(1.0, bad.worstDiv, 1e-3)
+        assertEquals(600e-6, bad.worstAt!!, 1e-9)
+    }
+}

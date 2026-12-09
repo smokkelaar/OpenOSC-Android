@@ -166,6 +166,12 @@ class MeterAssistant(private val context: Context, private val scope: CoroutineS
         }
     }
 
+    /** A short alarm (beep and vibration), for the scope's mask test. */
+    fun alert() {
+        beep(ToneGenerator.TONE_PROP_NACK, 300)
+        buzz(120)
+    }
+
     private fun ensureTts() {
         if (tts != null) return
         tts = TextToSpeech(context.applicationContext) { status ->

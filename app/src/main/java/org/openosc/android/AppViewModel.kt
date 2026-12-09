@@ -29,6 +29,9 @@ import org.openosc.android.transport.UsbCdcTransport
 import org.openosc.android.transport.UsbPermission
 import org.openosc.core.analysis.CsvTrace
 import org.openosc.core.analysis.FrameProcessor
+import org.openosc.core.analysis.MaskReference
+import org.openosc.core.analysis.MaskResult
+import org.openosc.core.analysis.MaskTest
 import org.openosc.core.analysis.ProcessedFrame
 import org.openosc.core.analysis.ProcessingOptions
 import org.openosc.core.bode.BodeControl
@@ -38,6 +41,7 @@ import org.openosc.core.dsp.Measurement
 import org.openosc.core.files.FileStore
 import org.openosc.core.gen.GeneratorControl
 import org.openosc.core.model.Frame
+import org.openosc.core.model.FrameKind
 import org.openosc.core.scope.ScopeEngine
 import org.openosc.core.scpi.ScpiSession
 import org.openosc.core.scpi.Transport
@@ -74,6 +78,18 @@ data class ViewOptions(
     /** XY mode: CH1 horizontal, CH2 vertical. */
     val xy: Boolean = false,
 )
+
+data class MaskOptions(
+    val enabled: Boolean = false,
+    val toleranceDiv: Double = 0.4,
+    val stopOnFail: Boolean = true,
+    val beep: Boolean = true,
+)
+
+data class MaskStats(val tested: Int = 0, val failed: Int = 0, val lastFailAtMs: Long? = null, val last: MaskResult? = null)
+
+/** A measurement followed over time. */
+data class TrendTarget(val channel: Int, val measurement: Measurement)
 
 /** A frozen copy of a trace shown behind the live one (REF). */
 class ReferenceTrace(val channel: Int, val t0: Double, val dt: Double, val v: FloatArray)
@@ -112,6 +128,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val reference = MutableStateFlow<List<ReferenceTrace>>(emptyList())
 
+    /** Pass/fail against the REF waveform. */
+    val mask = MutableStateFlow(MaskOptions())
+    val maskStats = MutableStateFlow(MaskStats())
+
+    /** One measurement followed over time, with phone timestamps. */
+    val trendTarget = MutableStateFlow<TrendTarget?>(null)
+    val trend = MutableStateFlow<List<Pair<Long, Double>>>(emptyList())
+
+    /** The last frames kept on the phone, to look back after something happened. */
+    private val history = ArrayDeque<Frame>()
+    private var lastSeq = -1L
+    val historySize = MutableStateFlow(0)
+    val historyIndex = MutableStateFlow<Int?>(null)
+
+    /** A frame from the history shown instead of the live one; null shows live. */
+    val frozen = MutableStateFlow<ProcessedFrame?>(null)
+    private val historyProcessor = FrameProcessor()
+
     private val _log = MutableStateFlow<List<String>>(emptyList())
     val log: StateFlow<List<String>> = _log
 
@@ -135,7 +169,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _processed.value = null
                     return@collectLatest
                 }
-                _processed.value = withContext(Dispatchers.Default) {
+                val p = withContext(Dispatchers.Default) {
                     try {
                         processor.process(f, o)
                     } catch (e: Exception) {
@@ -143,8 +177,83 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         null
                     }
                 }
+                _processed.value = p
+                if (p != null) afterFrame(f, p)
             }
         }
+    }
+
+    private fun afterFrame(f: Frame, p: ProcessedFrame) {
+        if (f.kind == FrameKind.RECORD || f.seq == lastSeq) return
+        lastSeq = f.seq
+        history.addLast(f)
+        while (history.size > HISTORY_FRAMES) history.removeFirst()
+        historySize.value = history.size
+
+        val m = mask.value
+        val refs = reference.value
+        val settings = _engine.value?.settings?.value
+        if (m.enabled && refs.isNotEmpty() && settings != null && f.kind == FrameKind.WAVE) {
+            val r = MaskTest.check(
+                p.traces,
+                refs.map { MaskReference(it.channel, it.t0, it.dt, it.v) },
+                { ch -> settings.channel(ch.coerceIn(1, 2)).scale },
+                m.toleranceDiv,
+            )
+            if (r != null) {
+                val st = maskStats.value
+                val failed = !r.pass
+                maskStats.value = MaskStats(st.tested + 1, st.failed + if (failed) 1 else 0, if (failed) System.currentTimeMillis() else st.lastFailAtMs, r)
+                if (failed) {
+                    if (m.beep) assistant.alert()
+                    if (m.stopOnFail) {
+                        _engine.value?.stopAcquisition()
+                        appendLog(". mask test failed: stopped on the failing frame")
+                    }
+                }
+            }
+        }
+
+        trendTarget.value?.let { t ->
+            p.measurements[t.channel]?.get(t.measurement)?.let { v ->
+                trend.value = (trend.value + (System.currentTimeMillis() to v)).takeLast(3000)
+            }
+        }
+    }
+
+    /** Shows frame [index] of the history (0 = oldest), or live again with null. */
+    fun showHistory(index: Int?) {
+        historyIndex.value = index
+        if (index == null) {
+            frozen.value = null
+            return
+        }
+        val f = history.elementAtOrNull(index) ?: return
+        val o = processing.value.copy(averaging = 1)
+        viewModelScope.launch {
+            frozen.value = withContext(Dispatchers.Default) {
+                try {
+                    historyProcessor.process(f, o)
+                } catch (e: Exception) {
+                    null
+                }
+            }
+        }
+    }
+
+    fun clearHistory() {
+        history.clear()
+        historySize.value = 0
+        showHistory(null)
+    }
+
+    fun setTrend(target: TrendTarget?) {
+        trendTarget.value = target
+        trend.value = emptyList()
+    }
+
+    fun resetMask() {
+        maskStats.value = MaskStats()
     }
 
     fun connectDemo() = connect("Demo") { DemoInstrument() }
@@ -290,6 +399,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _processed.value = null
         localWindow.value = null
         processor.resetAveraging()
+        clearHistory()
+        lastSeq = -1L
         if (_connection.value !is Connection.Failed) _connection.value = Connection.Idle
     }
 
@@ -349,5 +460,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         assistant.release()
         disconnect()
         super.onCleared()
+    }
+
+    companion object {
+        const val HISTORY_FRAMES = 100
     }
 }
