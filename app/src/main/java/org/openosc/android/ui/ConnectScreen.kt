@@ -2,6 +2,8 @@
 
 package org.openosc.android.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import org.openosc.android.AppViewModel
 import org.openosc.android.BuildConfig
 import org.openosc.android.Connection
+import org.openosc.android.transport.BleTransport
 import org.openosc.core.dsp.Analysis
 
 @Composable
@@ -77,7 +80,10 @@ fun ConnectScreen(vm: AppViewModel) {
             ) {
                 Text("Connection failed", color = Palette.bad, fontWeight = FontWeight.SemiBold)
                 Text(c.message, color = Palette.text, fontSize = 13.sp)
-                TextButton(onClick = { vm.clearFailure() }) { Text("Dismiss") }
+                Row {
+                    if (vm.canRetry) TextButton(onClick = { vm.retry() }) { Text("Try again") }
+                    TextButton(onClick = { vm.clearFailure() }) { Text("Dismiss") }
+                }
             }
             else -> Unit
         }
@@ -112,6 +118,8 @@ fun ConnectScreen(vm: AppViewModel) {
             Button(onClick = { vm.connectWifi(host) }, enabled = !busy && host.isNotBlank()) { Text("Connect over Wi-Fi") }
         }
 
+        BluetoothCard(vm, busy)
+
         Card("No meter at hand?") {
             Text(
                 "The demo is a simulated ZT703S: a 1 kHz sine on CH1, a 5 kHz pulse on CH2, a multimeter, a generator, a Bode analyser with a 1 kHz low-pass filter and some files.",
@@ -138,5 +146,51 @@ fun Card(title: String, content: @Composable () -> Unit) {
     ) {
         Text(title, color = Palette.text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
         content()
+    }
+}
+
+@Composable
+private fun BluetoothCard(vm: AppViewModel, busy: Boolean) {
+    val devices by vm.bleDevices.collectAsState()
+    val scanning by vm.bleScanning.collectAsState()
+    val error by vm.bleError.collectAsState()
+    var denied by remember { mutableStateOf(false) }
+    val last = remember { vm.lastBle() }
+    val askThenScan = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        denied = result.values.any { !it }
+        if (!denied) vm.scanBle()
+    }
+    val askThenConnect = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        denied = result.values.any { !it }
+        if (!denied && last != null) vm.connectBle(last)
+    }
+    Card("Bluetooth (wireless module)") {
+        Text(
+            "No cable and no Wi-Fi network: turn on Bluetooth LE in the meter's wireless menu. The first time, Android asks for the BLE PIN shown on the meter. Slower than USB, so the app fetches fewer points.",
+            color = Palette.textDim,
+            fontSize = 13.sp,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = { askThenScan.launch(BleTransport.permissions()) }, enabled = !busy && !scanning) { Text(if (scanning) "Searching…" else "Search") }
+            if (scanning) {
+                Spacer(Modifier.width(10.dp))
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            }
+            if (last != null && devices.isEmpty() && !scanning) {
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(onClick = { askThenConnect.launch(BleTransport.permissions()) }, enabled = !busy) { Text("Reconnect ${last.name}") }
+            }
+        }
+        for (d in devices) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text(d.name, color = Palette.text, fontSize = 14.sp)
+                    Text("${d.address} · ${d.rssi} dBm", color = Palette.textDim, fontSize = 11.sp)
+                }
+                TextButton(onClick = { vm.connectBle(d) }, enabled = !busy) { Text("Connect") }
+            }
+        }
+        if (denied) Text("Bluetooth permission was not given. Allow \"Nearby devices\" for OpenOSC in Android's settings.", color = Palette.warn, fontSize = 12.sp)
+        error?.let { Text(it, color = Palette.warn, fontSize = 12.sp) }
     }
 }

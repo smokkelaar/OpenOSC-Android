@@ -102,6 +102,14 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
     @Volatile
     var overviewEnabled = true
 
+    /** Points of all channels together fetched when stopped (the whole record when it fits). */
+    @Volatile
+    var deepFetchBudget: Int = 262_144
+
+    /** Rough link throughput, used to give large transfers enough time (Bluetooth is slow). */
+    @Volatile
+    var linkBytesPerSecond: Double = 1_000_000.0
+
     /** Minimum time between frames (ms); 16 ms caps the rate near 60 frames per second. */
     @Volatile
     var minFrameIntervalMs: Long = 16
@@ -427,10 +435,11 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
         return s.rollAllowed && s.timeScale >= 0.2 && st.sweep == Sweep.AUTO
     }
 
-    private fun frameTimeoutMs(): Long {
+    private fun frameTimeoutMs(expectedBytes: Long = pointsCap * 4L): Long {
         val rec = _recordInfo.value
         val recordMs = if (rec != null) (rec.count * rec.sampleInterval * 1000.0).toLong() else 1000L
-        return (2500L + recordMs).coerceAtMost(205_000L)
+        val transferMs = (expectedBytes * 1000.0 / linkBytesPerSecond.coerceAtLeast(100.0)).toLong()
+        return (2500L + recordMs + transferMs).coerceAtMost(205_000L)
     }
 
     private suspend fun acquisitionLoop() {
@@ -546,10 +555,11 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
     private suspend fun deepFetch() {
         val rec = readRecord() ?: return
         val enabled = _settings.value?.channels?.count { it.enabled } ?: 2
-        val budget = 262_144 / max(1, enabled)
+        val budget = deepFetchBudget / max(1, enabled)
         val points = if (rec.count <= budget) 0 else budget
         session.commands(listOf("WAV:STAR 1", "WAV:STOP ${rec.count}", "WAV:POIN $points"))
-        val data = session.queryBlock("WAV:FRAM?", frameTimeoutMs()) ?: return
+        val expected = (if (points == 0) rec.count else points * 2).toLong() * enabled
+        val data = session.queryBlock("WAV:FRAM?", frameTimeoutMs(expected)) ?: return
         val f = Parsers.parseFrameBlock(data, FrameKind.RECORD) ?: return
         _record.value = f
         _frame.value = f

@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.openosc.android.meter.MeterAssistant
+import org.openosc.android.transport.BleDevice
+import org.openosc.android.transport.BleTransport
 import org.openosc.android.transport.TcpTransport
 import org.openosc.android.transport.UsbCdcTransport
 import org.openosc.android.transport.UsbPermission
@@ -115,6 +117,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val lastHost = MutableStateFlow(prefs.getString("host", "192.168.4.1") ?: "192.168.4.1")
 
+    /** Wireless Modules found by the last Bluetooth search. */
+    val bleDevices = MutableStateFlow<List<BleDevice>>(emptyList())
+    val bleScanning = MutableStateFlow(false)
+    val bleError = MutableStateFlow<String?>(null)
+    private var scanJob: Job? = null
+
     private var linkScope: CoroutineScope? = null
     private var connectJob: Job? = null
     private val processor = FrameProcessor()
@@ -162,12 +170,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun scanBle() {
+        if (bleScanning.value) return
+        bleError.value = null
+        bleDevices.value = emptyList()
+        bleScanning.value = true
+        scanJob = viewModelScope.launch {
+            try {
+                BleTransport.scan(getApplication(), bleDevices)
+                if (bleDevices.value.isEmpty()) bleError.value = "No Wireless Module found. Turn on Bluetooth LE in the meter's Wireless menu."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                bleError.value = e.message ?: e.javaClass.simpleName
+            } finally {
+                bleScanning.value = false
+            }
+        }
+    }
+
+    fun connectBle(device: BleDevice) {
+        scanJob?.cancel()
+        prefs.edit().putString("ble", device.address).putString("bleName", device.name).apply()
+        connect("Bluetooth ${device.name}") { BleTransport.connect(getApplication(), device.address, device.name) }
+    }
+
+    /** The module used last time, to reconnect without a search. */
+    fun lastBle(): BleDevice? {
+        val a = prefs.getString("ble", null) ?: return null
+        return BleDevice(prefs.getString("bleName", null) ?: a, a, 0)
+    }
+
     fun usbAvailable(): Boolean {
         val manager = getApplication<Application>().getSystemService(Context.USB_SERVICE) as? UsbManager ?: return false
         return UsbCdcTransport.findDevice(manager) != null
     }
 
+    private var lastAttempt: Pair<String, suspend () -> Transport>? = null
+
+    /** Repeats the last connection attempt (same link, same address). */
+    fun retry() {
+        val a = lastAttempt ?: return
+        _connection.value = Connection.Idle
+        connect(a.first, a.second)
+    }
+
+    val canRetry: Boolean get() = lastAttempt != null
+
     private fun connect(label: String, open: suspend () -> Transport) {
+        lastAttempt = label to open
         disconnect()
         _connection.value = Connection.Connecting(label)
         connectJob = viewModelScope.launch {
@@ -181,6 +232,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 scope.launch { session.errors.collect { appendLog("! $it") } }
                 val engine = ScopeEngine(session, scope)
                 engine.pointsCap = view.value.resolution
+                if (transport is BleTransport) {
+                    // Bluetooth LE moves a few kB/s: small frames, a modest record fetch, no overview.
+                    engine.pointsCap = 512
+                    engine.deepFetchBudget = 16_384
+                    engine.overviewEnabled = false
+                    engine.linkBytesPerSecond = 6_000.0
+                } else if (transport is TcpTransport) {
+                    engine.linkBytesPerSecond = 300_000.0
+                }
                 _engine.value = engine
                 _meter.value = MeterControl(session, scope)
                 _generator.value = GeneratorControl(session, scope)
@@ -245,7 +305,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val v = change(old)
         view.value = v
         if (v.resolution != old.resolution) {
-            _engine.value?.pointsCap = v.resolution
+            if (_session.value?.description?.startsWith("Bluetooth") != true) _engine.value?.pointsCap = v.resolution
             prefs.edit().putInt("resolution", v.resolution).apply()
         }
         if (v.sinc != old.sinc) prefs.edit().putBoolean("sinc", v.sinc).apply()
