@@ -164,6 +164,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Float automatically when the user leaves the app (home button) while connected. */
     val autoFloat = MutableStateFlow(prefs.getBoolean("autoFloat", false))
     val pipRequests = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** The tab on screen (SCOPE, METER, …), for the volume-key remote. */
+    val activeTab = MutableStateFlow("SCOPE")
+    /** Volume keys (or a Bluetooth camera-shutter remote) control the scope and meter. */
+    val volumeKeys = MutableStateFlow(prefs.getBoolean("volumeKeys", false))
     private var scanJob: Job? = null
 
     private var linkScope: CoroutineScope? = null
@@ -516,6 +521,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setAutoFloat(on: Boolean) {
         autoFloat.value = on
         prefs.edit().putBoolean("autoFloat", on).apply()
+    }
+
+    fun setVolumeKeys(on: Boolean) {
+        volumeKeys.value = on
+        prefs.edit().putBoolean("volumeKeys", on).apply()
+    }
+
+    /** Whether the volume keys belong to the app right now (connected, on the scope or meter). */
+    fun volumeKeysActive(): Boolean =
+        volumeKeys.value && connection.value is Connection.Connected && !pip.value && activeTab.value in setOf("SCOPE", "METER")
+
+    /**
+     * A volume key press (or a shutter remote, which sends volume up). Scope: up = run/stop,
+     * down = single. Meter: up = hold, down = capture the reading as a test point.
+     */
+    fun onVolumeKey(up: Boolean): Boolean {
+        if (!volumeKeysActive()) return false
+        when (activeTab.value) {
+            "SCOPE" -> {
+                val e = _engine.value ?: return false
+                if (up) {
+                    if (e.status.value?.stopped == true) e.run() else e.stopAcquisition()
+                } else {
+                    e.single()
+                }
+            }
+            "METER" -> if (up) assistant.toggleHold() else assistant.captureNow()
+            else -> return false
+        }
+        return true
     }
 
     /** Whether leaving the app should open the floating window. */

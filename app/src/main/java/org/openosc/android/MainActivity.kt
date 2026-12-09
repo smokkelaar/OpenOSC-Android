@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.hardware.usb.UsbManager
 import android.os.Bundle
 import android.util.Rational
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -42,6 +43,16 @@ class MainActivity : ComponentActivity() {
         } catch (_: IllegalStateException) {
             // PiP disabled for this app in the system settings.
         }
+    }
+
+    /** Volume keys and Bluetooth shutter remotes as hands-free buttons (when enabled). */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        if ((code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) && vm.volumeKeysActive()) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) vm.onVolumeKey(code == KeyEvent.KEYCODE_VOLUME_UP)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onUserLeaveHint() {

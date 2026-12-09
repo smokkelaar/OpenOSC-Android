@@ -118,6 +118,16 @@ class MeterAssistant(private val context: Context, private val scope: CoroutineS
         stable.reset()
     }
 
+    /** Captures the current reading as a test point now (remote button), with a beep. */
+    fun captureNow() {
+        val r = _view.value.reading ?: return
+        val v = if (r.overload) null else _view.value.display
+        _captures.value = _captures.value + LoggedReading(r.atMs, r.function, v, "manual ${_captures.value.size + 1}")
+        beep(ToneGenerator.TONE_PROP_ACK, 120)
+        buzz(40)
+        if (options.value.speak != SpeakMode.OFF || options.value.autoCapture) speak(Speech.say(r.function, v, r.overload), flush = true)
+    }
+
     fun resetTally() {
         _tally.value = SortTally()
         stable.reset()

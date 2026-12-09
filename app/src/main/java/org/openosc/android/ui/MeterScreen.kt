@@ -139,6 +139,8 @@ fun MeterScreen(vm: AppViewModel) {
         SwitchRow("Auto-capture settled readings (beep, vibrate and speak each test point)", opts.autoCapture) { v -> vm.assistant.update { it.copy(autoCapture = v) } }
         SwitchRow("Continuity alert on the phone (≤ ${opts.continuityOhms.toInt()} Ω)", opts.continuityAlert) { v -> vm.assistant.update { it.copy(continuityAlert = v) } }
         SwitchRow("Vibrate", opts.vibrate) { v -> vm.assistant.update { it.copy(vibrate = v) } }
+        val volumeKeys by vm.volumeKeys.collectAsState()
+        SwitchRow("Volume keys or a Bluetooth shutter remote: up = HOLD, down = capture the reading", volumeKeys) { vm.setVolumeKeys(it) }
 
         if (opts.autoCapture || captures.isNotEmpty()) {
             SectionTitle("Captured test points (${captures.size})")

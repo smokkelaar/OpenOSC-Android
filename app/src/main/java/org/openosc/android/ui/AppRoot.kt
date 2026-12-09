@@ -45,6 +45,7 @@ fun AppRoot(vm: AppViewModel) {
     }
     // The floating window follows the tab the user leaves from.
     LaunchedEffect(tab) {
+        vm.activeTab.value = tab.name
         vm.pipContent.value = if (tab == Tab.METER) AppViewModel.PipContent.METER else AppViewModel.PipContent.SCOPE
     }
     if (!connected) {
