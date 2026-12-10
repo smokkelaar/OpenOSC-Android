@@ -34,3 +34,18 @@ tasks.test {
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }
 }
+
+// Bench tools that are not part of the library: ./gradlew -p core fakeMeter --args="..."
+val tools: SourceSet = sourceSets.create("tools") {
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
+}
+configurations[tools.implementationConfigurationName].extendsFrom(configurations.api.get())
+
+tasks.register<JavaExec>("fakeMeter") {
+    group = "application"
+    description = "Serves the demo instrument on TCP 5025 as a pretend meter (see FakeMeterServer.kt)."
+    classpath = tools.runtimeClasspath
+    mainClass.set("org.openosc.core.tools.FakeMeterServerKt")
+    standardInput = System.`in`
+}
