@@ -206,7 +206,7 @@ fun LiveShareCard(vm: AppViewModel) {
     Card("Show on a computer") {
         Text(
             "Serves the live trace, measurements and meter reading as a web page on the local network. Open the address in a browser " +
-                "on the same Wi-Fi or on the phone's hotspot. Read-only; the key in the address keeps strangers out.",
+                "on the same Wi-Fi or on the phone's hotspot. Viewers can only watch, not change anything.",
             color = Palette.textDim,
             fontSize = 12.sp,
         )
@@ -231,7 +231,7 @@ fun LiveShareCard(vm: AppViewModel) {
                     OutlinedTextField(
                         value = text,
                         onValueChange = { text = it.take(32) },
-                        label = { Text("Password (4 to 32 of a–z, 0–9, - _ .)") },
+                        label = { Text("Password (4 to 32 letters, digits, - _ .)") },
                         singleLine = true,
                         isError = !valid,
                         modifier = Modifier.weight(1f),
