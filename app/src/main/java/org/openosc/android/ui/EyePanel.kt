@@ -96,25 +96,7 @@ fun EyePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
     }
 
     Panel("Eye diagram", onClose) {
-        ChoiceRow("Channel", listOf(1, 2), channel, { "CH$it" }, Palette.channel(channel)) {
-            channel = it
-            eye = null
-            image = null
-        }
-        OutlinedTextField(
-            value = rateText,
-            onValueChange = {
-                rateText = it
-                eye = null
-            },
-            label = { Text("Bit rate, e.g. 115.2k (empty: from the decoder or the shortest pulse)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        SwitchRow("Accumulate frames (persistence)", persist) {
-            persist = it
-            eye = null
-        }
+        // The picture and its numbers first, so they stay in view in the short panel.
         Box(Modifier.fillMaxWidth().height(170.dp).background(Palette.background, RoundedCornerShape(8.dp))) {
             val img = image
             Canvas(Modifier.fillMaxWidth().height(170.dp)) {
@@ -143,6 +125,25 @@ fun EyePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 fontSize = 12.sp,
                 modifier = Modifier.padding(bottom = 2.dp),
             )
+        }
+        ChoiceRow("Channel", listOf(1, 2), channel, { "CH$it" }, Palette.channel(channel)) {
+            channel = it
+            eye = null
+            image = null
+        }
+        OutlinedTextField(
+            value = rateText,
+            onValueChange = {
+                rateText = it
+                eye = null
+            },
+            label = { Text("Bit rate, e.g. 115.2k (empty: from the decoder or the shortest pulse)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        SwitchRow("Accumulate frames (persistence)", persist) {
+            persist = it
+            eye = null
         }
     }
 }

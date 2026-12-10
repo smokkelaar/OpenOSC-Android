@@ -237,7 +237,7 @@ private fun ResultCard(r: ComponentReport?, sense: Double, freq: Double, output:
             ComponentKind.SHORT -> "Almost no voltage across the part: pick 100 Ω, or a higher test frequency for a large capacitor."
             ComponentKind.ZENER -> "Conducts both ways: a zener or a pair of diodes (needs the series capacitor for the negative half)."
             else -> null
-        } ?: r.impedance?.let { z ->
+        } ?: r.impedance?.takeIf { r.kind in setOf(ComponentKind.RESISTOR, ComponentKind.CAPACITOR, ComponentKind.INDUCTOR) }?.let { z ->
             // Best accuracy when the part and the sense resistor share the drive.
             val best = SENSE_OHMS.minBy { abs(ln(it / z)) }
             if (best != sense && abs(ln(sense / z)) > ln(5.0)) "For a better reading pick the ${Units.format(best, "Ω", 3)} sense resistor." else null
