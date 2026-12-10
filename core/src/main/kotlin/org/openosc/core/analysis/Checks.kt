@@ -32,8 +32,16 @@ data class CheckSetup(
     val both: Boolean = false,
 )
 
-enum class CheckKind(val title: String, val hint: String, val car: Boolean = false) {
-    RIPPLE("Supply ripple", "CH1 on the supply output, AC coupled. Enter the nominal DC voltage."),
+/** How the checks are listed, so a job is found at a glance. */
+enum class CheckGroup(val label: String) {
+    SIGNALS("Signals and buses"),
+    POWER("Power and mains"),
+    PARTS("Parts, cables, motors and light"),
+    CAR("Car and engine"),
+}
+
+enum class CheckKind(val title: String, val hint: String, val group: CheckGroup = CheckGroup.SIGNALS) {
+    RIPPLE("Supply ripple", "CH1 on the supply output, AC coupled. Enter the nominal DC voltage.", CheckGroup.POWER),
     PWM("PWM, servo or fan signal", "CH1 on the signal. Recognises RC servo pulses and 4-pin fan PWM."),
     OSCILLATOR("Crystal or oscillator", "CH1 on the oscillator output (a 10× probe disturbs a crystal least). Enter the nominal frequency."),
     LOGIC("Logic levels", "CH1 on a digital signal. Pick the logic family to check levels, edges and ringing."),
@@ -45,55 +53,62 @@ enum class CheckKind(val title: String, val hint: String, val car: Boolean = fal
     CHARGING(
         "Car battery and alternator",
         "CH1 on the battery: probe tip on +, ground on −. Engine off: state of charge. Engine running: charging voltage and the alternator's ripple.",
-        car = true,
+        group = CheckGroup.CAR,
     ),
     CRANKING(
         "Car start and compression",
         "CH1 on the battery, then crank the engine: the capture starts on the dip. Shows the battery's dip, cranking speed and how even the cylinders compress. Enter the cylinder count to find a weak one.",
-        car = true,
+        group = CheckGroup.CAR,
     ),
     INJECTOR(
         "Fuel injector",
         "CH1 on the injector's control wire (the one the ECU switches to ground), with the 10× probe: the switch-off spike reaches 60–80 V. Engine idling or cranking.",
-        car = true,
+        group = CheckGroup.CAR,
     ),
     LAMBDA(
         "Lambda (O2) sensor",
         "CH1 on the signal wire of a narrowband (zirconia) sensor, engine warm at about 2000 rpm. It should swing between below 0.2 and above 0.8 V, fast and about once a second or more.",
-        car = true,
+        group = CheckGroup.CAR,
     ),
     SPEED(
         "Speed sensor (rpm)",
         "CH1 on a Hall, optical or inductive pickup (a crankshaft sensor, an ABS wheel, a fan's tach wire). A trigger wheel like 60−2 is recognised by itself; otherwise enter the pulses per revolution.",
-        car = true,
+        group = CheckGroup.CAR,
     ),
     LIGHT(
         "Light flicker",
         "A photodiode or a small solar cell with a 1–10 kΩ resistor across it on CH1, facing the lamp (covered, it should read 0 V). Gives the flicker, the IEEE 1789 risk and the stroboscopic visibility (SVM). Set V/div so the trace fills the screen.",
+        group = CheckGroup.PARTS,
     ),
     CABLE(
         "Cable length (TDR)",
         "The generator's square through a 50 Ω resistor into the cable; CH1 on the cable's input. The echo from the far end gives its length and whether it is open or shorted; the length is averaged over frames, and ETS (Display) gives finer steps.",
+        group = CheckGroup.PARTS,
     ),
     COIL(
         "Coil saturation (pulse test)",
         "A logic-level MOSFET switches the coil across a supply; a 0.1 Ω shunt from its source to ground, CH1 across the shunt, the generator's pulses on the gate (with a freewheeling diode and a fuse on the supply). Enter the shunt and the supply, e.g. 0.1/12.",
+        group = CheckGroup.PARTS,
     ),
     MOTOR(
         "Brushless motor (back-EMF)",
         "Motor off its controller. CH1 on phase A, CH2 on phase B, both grounds on phase C; spin it by hand or with a drill. Enter the magnet poles (14 for a 12N14P outrunner) for the rpm and KV. Shows whether the three windings are balanced.",
+        group = CheckGroup.PARTS,
     ),
     MAINS(
         "Mains quality (transformer)",
         "Never put the probes on the mains: use a small mains transformer (an AC-output plug-in adapter, 9–12 V AC) on CH1 and enter its ratio, e.g. 230/12. Gives the frequency, voltage, crest factor and harmonics against EN 50160.",
+        group = CheckGroup.POWER,
     ),
     POWERUP(
         "Power-up of supply rails",
         "CH1 on the first rail and CH2 on a second one (optional), both grounds on the board's ground, then switch the board on: the capture starts as CH1 rises. Enter the rail voltages, e.g. 3.3/1.8, to check the levels too.",
+        group = CheckGroup.POWER,
     ),
     STEP(
         "RC step response",
         "CH1 on the capacitor of an RC (or a circuit's output) while a square wave drives it, such as the generator's. Enter R to get C (or L for an RL).",
+        group = CheckGroup.PARTS,
     ),
 }
 

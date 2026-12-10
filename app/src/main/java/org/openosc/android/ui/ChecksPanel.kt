@@ -246,9 +246,9 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             demoCar = null
             demoSignal = null
         }
-        // Two groups, so the list stays short enough to find a job at a glance.
-        for ((group, kinds) in CheckKind.entries.groupBy { it.car }.toSortedMap()) {
-            Text(if (group) "Car and engine" else "Electronics", color = Palette.textDim, fontSize = 12.sp)
+        // In groups, so the list stays easy to scan.
+        for ((group, kinds) in CheckKind.entries.groupBy { it.group }.toSortedMap()) {
+            Text(group.label, color = Palette.textDim, fontSize = 12.sp)
             FlowRow {
                 for (c in kinds) Choice(c.title, c == kind) { pick(c) }
             }
