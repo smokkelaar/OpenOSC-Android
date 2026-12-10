@@ -41,8 +41,8 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - XY mode, single-phase power analysis (P, S, Q, power factor, phase) with current-clamp ratios.
 - Eye diagram of serial signals: two-bit slices on a clock recovered from the edges, with
   persistence, eye height and width and the edge jitter.
-- Save or share a picture of the plot, with a footer listing the settings, measurements and
-  signal guess; landscape layout with the controls beside the plot.
+- Save or share a picture of the plot, with a footer listing the settings, measurements,
+  signal guess and the verdict of a guided check (a record of a repair); landscape layout with the controls beside the plot.
 - Cursors in time and voltage, with absolute values, Δ and 1/Δt.
 - A signal guess with hints (sine, square, PWM, noise, clipping, …).
 - Guided checks: one tap sets the scope up and every frame gets a plain verdict:

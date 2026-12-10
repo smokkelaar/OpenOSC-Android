@@ -117,7 +117,10 @@ fun ScopeScreen(vm: AppViewModel) {
             try {
                 val plot = plotLayer.toImageBitmap().asAndroidBitmap()
                 val stampText = java.text.DateFormat.getDateTimeInstance().format(java.util.Date())
-                val lines = org.openosc.core.analysis.Report.lines(processed, settings, view.measurements, stampText, e.info.value?.model)
+                val check = vm.lastCheck.value
+                val lines = org.openosc.core.analysis.Report.lines(processed, settings, view.measurements, stampText, e.info.value?.model) +
+                    // A guided check's verdict documents the picture too (a repair record).
+                    (check?.let { (title, r) -> listOf("$title: ${r.summary}") + r.lines.map { "  ${it.label}  ${it.value}" } } ?: emptyList())
                 val out = java.io.ByteArrayOutputStream()
                 withContext(Dispatchers.Default) {
                     ReportImage.withFooter(plot, lines).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)

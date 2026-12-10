@@ -161,6 +161,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Pass/fail against the REF waveform. */
     val mask = MutableStateFlow(MaskOptions())
     val maskStats = MutableStateFlow(MaskStats())
+    /** The guided check on screen (its title and verdict), for the footer of a shared picture. */
+    val lastCheck = MutableStateFlow<Pair<String, org.openosc.core.analysis.CheckResult>?>(null)
     val hunt = MutableStateFlow(HuntOptions())
     val huntState = MutableStateFlow(HuntState())
     private val hunter = org.openosc.core.analysis.AnomalyHunter()

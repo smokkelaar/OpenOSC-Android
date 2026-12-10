@@ -14,6 +14,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +93,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
     var demoCar by remember { mutableStateOf<String?>(null) }
     DisposableEffect(e) {
         onDispose {
+            vm.lastCheck.value = null
             if (demoRc) e.command("DEMO:PART OFF")
             if (demoCar != null) e.command("DEMO:CAR OFF")
         }
@@ -138,6 +140,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                     Checks.bounceResult(b, captured)
                 }
             }
+            LaunchedEffect(result) { vm.lastCheck.value = k.title to result }
             Text(k.title, color = Palette.textDim, fontSize = 12.sp)
             CheckResultView(result)
             Row {
@@ -146,7 +149,10 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 } else {
                     ActionButton("Set up again") { applyCheckSetup(e, Checks.setup(k, nominal, family)) }
                 }
-                ActionButton("Other check") { armed = false }
+                ActionButton("Other check") {
+                    armed = false
+                    vm.lastCheck.value = null
+                }
             }
             return@Panel
         }
