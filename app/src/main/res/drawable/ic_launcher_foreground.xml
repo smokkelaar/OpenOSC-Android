@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Screen bezel -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF3A4A5C"
+        android:strokeWidth="2"
+        android:pathData="M30,34 L78,34 Q80,34 80,36 L80,72 Q80,74 78,74 L30,74 Q28,74 28,72 L28,36 Q28,34 30,34 Z" />
+    <!-- Grid -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF243241"
+        android:strokeWidth="1"
+        android:pathData="M28,54 L80,54 M54,34 L54,74" />
+    <!-- CH1 sine -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFD54F"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M30,54 C36,38 42,38 46,54 C50,70 56,70 62,54 C66,40 72,40 78,50" />
+    <!-- CH2 pulse -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF4DD0E1"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M30,68 L38,68 L38,60 L48,60 L48,68 L60,68 L60,60 L70,60 L70,68 L78,68" />
+</vector>

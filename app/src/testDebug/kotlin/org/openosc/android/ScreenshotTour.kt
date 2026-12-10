@@ -1,0 +1,381 @@
+package org.openosc.android
+
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.openosc.android.ui.AppRoot
+import org.openosc.android.ui.OpenOscTheme
+import org.openosc.core.dsp.Measurement
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLooper
+
+/**
+ * A tour of the app in demo mode, rendered on the JVM (Robolectric native graphics) so CI can
+ * publish pictures of every screen. Files land in app/build/screenshots.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w400dp-h860dp-xxhdpi")
+class ScreenshotTour {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private lateinit var vm: AppViewModel
+
+    @Before
+    fun setUp() {
+        vm = AppViewModel(ApplicationProvider.getApplicationContext())
+        compose.setContent { OpenOscTheme { AppRoot(vm) } }
+    }
+
+    @After
+    fun tearDown() {
+        vm.disconnect()
+    }
+
+    private fun shot(name: String) {
+        pump()
+        compose.onRoot().captureRoboImage("build/screenshots/$name.png")
+    }
+
+    /**
+     * The test runs on Robolectric's main thread: run what the background work posted to the
+     * main looper (view model coroutines), then let Compose catch up.
+     */
+    private fun pump() {
+        ShadowLooper.idleMainLooper()
+        compose.waitForIdle()
+    }
+
+    /** Lets the demo instrument stream for a while. */
+    private fun settle(ms: Long) {
+        val end = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < end) {
+            Thread.sleep(40)
+            pump()
+        }
+    }
+
+    private fun waitFor(timeoutMs: Long, what: String, condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (!condition()) {
+            if (System.currentTimeMillis() >= end) {
+                // What the screen showed, for the CI log, and a picture of it.
+                val texts = try {
+                    compose.onAllNodes(androidx.compose.ui.test.isRoot().not()).fetchSemanticsNodes()
+                        .flatMap { n -> n.config.getOrNull(SemanticsProperties.Text)?.map { t -> t.text } ?: emptyList<String>() }
+                        .distinct().take(60).joinToString(" | ")
+                } catch (e: Throwable) {
+                    "?"
+                }
+                try {
+                    shot("zz-timeout-" + what.replace(Regex("[^A-Za-z0-9]+"), "-"))
+                } catch (e: Throwable) {
+                }
+                error("Timed out waiting for $what (connection ${vm.connection.value}). On screen: $texts")
+            }
+            Thread.sleep(40)
+            pump()
+        }
+    }
+
+    private fun connectDemo() {
+        vm.connectDemo()
+        waitFor(20_000, "the first processed frame") { vm.processed.value != null }
+        settle(1500)
+    }
+
+    private fun tab(name: String) {
+        compose.onNodeWithTag("tab-$name").performClick()
+        settle(1200)
+    }
+
+    @Test
+    fun a_connect() {
+        shot("00-connect")
+    }
+
+    @Test
+    fun b_scope() {
+        connectDemo()
+        shot("01-scope")
+        vm.updateView { it.copy(measurements = listOf(Measurement.FREQ, Measurement.VPP, Measurement.RMS, Measurement.RISE)) }
+        vm.updateProcessing { it.copy(fftChannel = 1) }
+        settle(1500)
+        shot("02-scope-fft")
+        vm.updateProcessing { it.copy(fftChannel = 0) }
+        vm.updateView { it.copy(xy = true) }
+        settle(1200)
+        shot("03-scope-xy")
+        vm.updateView { it.copy(xy = false) }
+        compose.onNodeWithText("Checks").performScrollTo().performClick()
+        compose.onNodeWithText("PWM, servo or fan signal").performScrollTo().performClick()
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        settle(2500)
+        shot("04-scope-checks")
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("Eye").performScrollTo().performClick()
+        compose.onAllNodesWithText("CH2").onLast().performClick()
+        settle(2500)
+        shot("05-scope-eye")
+        compose.onNodeWithText("Close").performClick()
+        // RC step check on the demo's 1 µF behind 1 kΩ: τ should read about 1 ms.
+        compose.onNodeWithText("Checks").performScrollTo().performClick()
+        compose.onNodeWithText("RC step response").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("1k")
+        compose.onNodeWithText("Generator: 100 Hz square").performScrollTo().performClick()
+        settle(800)
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(8000, "a step fit") { compose.onAllNodesWithText("Time constant τ").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("06-scope-step")
+        compose.onNodeWithText("Close").performClick()
+        // CAN on the demo's CH2: the decoder lane under the trace and the frame list.
+        compose.onNodeWithText("Decode").performScrollTo().performClick()
+        compose.onAllNodesWithText("CAN").onLast().performScrollTo().performClick()
+        waitFor(8000, "a CAN frame") { vm.processed.value?.decoded?.any { it.kind == org.openosc.core.dsp.DecodedKind.CHECKSUM } == true }
+        settle(1500)
+        shot("07-scope-can")
+        compose.onNodeWithText("Close").performClick()
+        // The odd-frame hunter learns the demo, then catches a dropout and shows that frame.
+        vm.updateProcessing { it.copy(decoder = null) }
+        vm.engine.value?.command("DEMO:SIG2 PWM")
+        vm.engine.value?.setTriggerSource(1)
+        vm.engine.value?.setTimeScale(1e-3)
+        vm.engine.value?.setTriggerPosition(50.0)
+        settle(800)
+        compose.onNodeWithText("History & hunt").performScrollTo().performClick()
+        compose.onNodeWithText("Hunt for odd frames").performScrollTo().performClick()
+        waitFor(15000, "the hunter to learn") { vm.huntState.value.learning >= 1.0 && vm.huntState.value.checked > 30 }
+        vm.engine.value?.command("DEMO:GLITCH 3")
+        waitFor(8000, "an odd frame") { vm.huntState.value.findings.isNotEmpty() }
+        vm.showFinding(vm.huntState.value.findings.first())
+        compose.onNodeWithTag("hunt-status").performScrollTo()
+        settle(1500)
+        shot("08-scope-hunt")
+        vm.showFinding(null)
+        vm.setHunt(vm.hunt.value.copy(enabled = false))
+        compose.onNodeWithText("Close").performClick()
+        // Waterfall: the generator (through the demo's thru connection on CH1) steps up in frequency.
+        vm.updateProcessing { it.copy(fftChannel = 1) }
+        compose.onNodeWithText("FFT").performScrollTo().performClick()
+        compose.onNodeWithText("Waterfall: the spectrum over time").performScrollTo().performClick()
+        compose.onNodeWithText("Close").performClick()
+        val eng = vm.engine.value!!
+        eng.command("DEMO:PART THRU,1000")
+        eng.command("OUTP ON")
+        for (k in 0 until 40) {
+            eng.command("SOUR:FREQ ${2000 + k * 500}")
+            settle(250)
+        }
+        compose.onNodeWithTag("waterfall").assertExists()
+        shot("09-scope-waterfall")
+        eng.command("DEMO:PART OFF")
+        vm.updateProcessing { it.copy(fftChannel = 0) }
+        // Car start on the demo: battery dip, cranking speed and the weak cylinder.
+        compose.onNodeWithText("Checks").performScrollTo().performClick()
+        compose.onNodeWithText("Car start and compression").performScrollTo().performClick()
+        compose.onNodeWithText("A start, one weak cylinder").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("4")
+        compose.onNodeWithText("Arm").performScrollTo().performClick()
+        waitFor(15000, "the start capture") { eng.status.value?.stopped == true && compose.onAllNodesWithText("Cranking speed").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10-scope-car-start")
+        // Cable length: the demo's 30 m of open coax on the generator.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Cable length (TDR)").performScrollTo().performClick()
+        compose.onNodeWithText("Generator: 100 kHz square").performScrollTo().performClick()
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the cable's echo") { compose.onAllNodesWithText("Mean of").fetchSemanticsNodes().isNotEmpty() }
+        settle(2500)
+        shot("10b-scope-cable")
+        // Light flicker: the demo's cheap LED lamp.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Light flicker").performScrollTo().performClick()
+        compose.onNodeWithText("Cheap LED lamp").performScrollTo().performClick()
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the flicker verdict") { compose.onAllNodesWithText("Stroboscopic visibility (SVM)").fetchSemanticsNodes().isNotEmpty() }
+        settle(2000)
+        shot("10c-scope-light")
+        // Fuel injector: switch-on, the spike and the needle's bump.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Fuel injector").performScrollTo().performClick()
+        compose.onNodeWithText("Good injector").performScrollTo().performClick()
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the injector verdict") { compose.onAllNodesWithText("Switch-off spike").fetchSemanticsNodes().isNotEmpty() }
+        settle(2000)
+        shot("10d-scope-injector")
+        // Power-up of two rails: the demo board's 3.3 V rail dips while rising.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Power-up of supply rails").performScrollTo().performClick()
+        compose.onNodeWithText("Load starts too early").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("3.3/1.8")
+        compose.onNodeWithText("Arm").performScrollTo().performClick()
+        waitFor(15000, "the power-up capture") { compose.onAllNodesWithText("CH1 monotonic").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10f-scope-powerup")
+        // Mains quality through the demo's 230/12 V transformer, flat-topped.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Mains quality (transformer)").performScrollTo().performClick()
+        compose.onNodeWithText("Flat-topped").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("230/12")
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the mains verdict") { compose.onAllNodesWithText("Crest factor").fetchSemanticsNodes().isNotEmpty() }
+        settle(2000)
+        shot("10h-scope-mains")
+        compose.onNodeWithText("Close").performClick()
+        // Search: one capture with a glitch on the 1 kHz sine; pulses above 1.5 V find it.
+        val en = vm.engine.value!!
+        en.setTimeScale(1e-3)
+        en.setTriggerMode("EDGE")
+        en.setTriggerSource(1)
+        en.setTriggerSlope(true)
+        en.setTriggerLevel(0.0)
+        en.setTriggerPosition(50.0)
+        settle(600)
+        // Enough glitch frames that the one the single capture keeps has one too.
+        en.command("DEMO:GLITCH 30")
+        en.single()
+        waitFor(10000, "the single capture") { en.status.value?.stopped == true }
+        settle(1500)
+        compose.onNodeWithText("Search").performScrollTo().performClick()
+        compose.onNodeWithText("Positive pulses").performScrollTo().performClick()
+        compose.onAllNodes(hasSetTextAction()).onLast().performScrollTo().performTextInput("1.5")
+        waitFor(8000, "a match") { compose.onAllNodesWithText("1 found", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("▶").performScrollTo().performClick()
+        settle(1500)
+        shot("10e-scope-search")
+        compose.onNodeWithText("Close").performClick()
+        // Jitter: the demo's spread-spectrum clock, one capture.
+        compose.onNodeWithText("Jitter").performScrollTo().performClick()
+        compose.onNodeWithText("Spread-spectrum").performScrollTo().performClick()
+        waitFor(15000, "the timing analysis") { compose.onAllNodesWithText("Spread-spectrum clock", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10g-scope-jitter")
+        compose.onNodeWithText("Close").performClick()
+        en.run()
+    }
+
+    @Test
+    fun c_meter() {
+        connectDemo()
+        tab("METER")
+        settle(2500)
+        shot("10-meter")
+        vm.assistant.update { it.copy(sort = org.openosc.core.dmm.ToleranceCheck(1.0, 5.0)) }
+        compose.onNodeWithText("Sort parts").performScrollTo()
+        settle(2500)
+        shot("11-meter-sorting")
+        compose.onNodeWithText("Battery capacity test").performScrollTo()
+        settle(500)
+        shot("12-meter-battery")
+    }
+
+    @Test
+    fun d_generator() {
+        connectDemo()
+        tab("GENERATOR")
+        shot("20-generator")
+        compose.onNodeWithText("Arbitrary waveform").performScrollTo()
+        settle(500)
+        shot("21-generator-arb")
+        compose.onNodeWithText("Component tester").performScrollTo()
+        compose.onNodeWithText("Set up and start").performScrollTo().performClick()
+        settle(4000)
+        compose.onNodeWithTag("component-curve").performScrollTo()
+        shot("22-component-tester")
+        compose.onNodeWithText("Silicon diode").performScrollTo().performClick()
+        settle(3000)
+        compose.onNodeWithTag("component-curve").performScrollTo()
+        shot("23-component-tester-diode")
+        // Servo tester: the pulse table on the generator, moved to 1.0 ms.
+        compose.onNodeWithText("Start at 1.5 ms (centre)").performScrollTo().performClick()
+        waitFor(8000, "the servo pulses") { vm.generator.value?.state?.value?.let { it.shape == org.openosc.core.gen.GenShape.ARB && it.output } == true }
+        compose.onNodeWithText("1.0 ms").performScrollTo().performClick()
+        settle(1000)
+        compose.onNodeWithText("Stop the pulses").performScrollTo()
+        settle(500)
+        shot("24-servo-tester")
+    }
+
+    @Test
+    fun e_bode() {
+        connectDemo()
+        tab("BODE")
+        compose.onNodeWithText("Run").performClick()
+        settle(5000)
+        shot("30-bode")
+        // The phone-driven sweep: the demo's 1 kHz low-pass, then a woofer's impedance curve.
+        compose.onNodeWithText("Phone sweep · impedance").performClick()
+        compose.onNodeWithText("Start sweep").performScrollTo().performClick()
+        waitFor(90_000, "the phone sweep") { vm.phoneSweep.value?.state?.value?.let { !it.running && it.samples.isNotEmpty() } == true }
+        settle(800)
+        shot("31-phone-bode")
+        compose.onNodeWithText("Setup").performScrollTo().performClick()
+        compose.onNodeWithText("Impedance").performScrollTo().performClick()
+        compose.onNodeWithText("10 Hz – 1 kHz").performScrollTo().performClick()
+        compose.onNodeWithText("Start sweep").performScrollTo().performClick()
+        settle(500)
+        waitFor(90_000, "the impedance sweep") { vm.phoneSweep.value?.state?.value?.let { !it.running && it.samples.isNotEmpty() } == true }
+        settle(800)
+        compose.onNodeWithTag("impedance-plot").performScrollTo()
+        shot("32-impedance-speaker")
+        compose.onNodeWithText("Setup").performScrollTo().performClick()
+        compose.onNodeWithText("Acoustic (microphone)").performScrollTo().performClick()
+        compose.onNodeWithText("Start sweep").performScrollTo().performClick()
+        settle(500)
+        waitFor(90_000, "the acoustic sweep") { vm.phoneSweep.value?.state?.value?.let { !it.running && it.samples.isNotEmpty() } == true }
+        settle(800)
+        compose.onNodeWithTag("phone-bode-plot").performScrollTo()
+        shot("33-acoustic-woofer")
+    }
+
+    @Test
+    fun f_tools() {
+        connectDemo()
+        tab("TOOLS")
+        shot("40-tools")
+        compose.onNodeWithText("Files on the meter").performScrollTo()
+        settle(1500)
+        shot("41-tools-files")
+        compose.onNodeWithText("SCPI console").performScrollTo()
+        settle(500)
+        shot("42-tools-console")
+        // A guided test procedure on the demo: the first step (5 V rail) reads the demo DMM.
+        compose.onNodeWithText("Test procedure").performScrollTo()
+        compose.onNodeWithText("Start").performScrollTo().performClick()
+        settle(4000)
+        compose.onNodeWithTag("test-step").performScrollTo()
+        shot("43-test-procedure")
+        compose.onNodeWithText("Stop").performScrollTo().performClick()
+        // Live view in a browser: start the server, read the JSON a browser would poll.
+        vm.setLiveShare(true)
+        compose.onNodeWithText("Show on a computer").performScrollTo()
+        settle(1500)
+        shot("44-live-share")
+        val url = java.net.URL(vm.liveUrls.value.first().substringBefore(' '))
+        val data = java.net.URL("http://127.0.0.1:${url.port}/data?${url.query}").readText()
+        check(data.contains("\"traces\":[{")) { "live data: ${data.take(300)}" }
+        val denied = (java.net.URL("http://127.0.0.1:${url.port}/data").openConnection() as java.net.HttpURLConnection).responseCode
+        check(denied == 403) { "no key gave $denied" }
+        vm.setLiveShare(false)
+    }
+}
