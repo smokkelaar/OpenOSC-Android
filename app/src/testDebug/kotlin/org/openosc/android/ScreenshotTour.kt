@@ -161,6 +161,21 @@ class ScreenshotTour {
         compose.onNodeWithText("Run").performClick()
         settle(5000)
         shot("30-bode")
+        // The phone-driven sweep: the demo's 1 kHz low-pass, then a woofer's impedance curve.
+        compose.onNodeWithText("Phone sweep · impedance").performClick()
+        compose.onNodeWithText("Start sweep").performScrollTo().performClick()
+        waitFor(90_000, "the phone sweep") { vm.phoneSweep.value?.state?.value?.let { !it.running && it.samples.isNotEmpty() } == true }
+        settle(800)
+        shot("31-phone-bode")
+        compose.onNodeWithText("Setup").performScrollTo().performClick()
+        compose.onNodeWithText("Impedance").performScrollTo().performClick()
+        compose.onNodeWithText("10 Hz – 1 kHz").performScrollTo().performClick()
+        compose.onNodeWithText("Start sweep").performScrollTo().performClick()
+        settle(500)
+        waitFor(90_000, "the impedance sweep") { vm.phoneSweep.value?.state?.value?.let { !it.running && it.samples.isNotEmpty() } == true }
+        settle(800)
+        compose.onNodeWithTag("impedance-plot").performScrollTo()
+        shot("32-impedance-speaker")
     }
 
     @Test

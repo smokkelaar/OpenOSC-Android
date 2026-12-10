@@ -31,6 +31,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,9 +74,12 @@ fun BodeScreen(vm: AppViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val supported = info == null || "BODE" in info.dataKinds
     val control = info == null || "BODECTL" in info.dataKinds
+    // The meter's own sweep when the firmware has one; the phone can always drive a sweep itself.
+    var source by rememberSaveable { mutableStateOf("METER") }
+    val useMeter = supported && source == "METER"
 
-    DisposableEffect(b, supported) {
-        if (supported) b.start()
+    DisposableEffect(b, useMeter) {
+        if (useMeter) b.start()
         onDispose { b.stop() }
     }
 
@@ -84,11 +88,17 @@ fun BodeScreen(vm: AppViewModel) {
 
     Column(Modifier.fillMaxSize().background(Palette.background).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ScreenHeader("Bode / frequency response", vm)
-        if (!supported) {
+        if (supported) {
+            ChoiceRow(null, listOf("METER", "PHONE"), if (useMeter) "METER" else "PHONE", { if (it == "METER") "Meter sweep" else "Phone sweep · impedance" }) { source = it }
+        } else {
             Text(
-                "This firmware does not offer Bode data (SYST:CAP? has no BODE). Update the OpenOSC firmware, or use the generator's sweep from the phone and watch the scope.",
+                "This firmware has no Bode sweep of its own, so the phone runs it: it steps the generator and measures both channels at every frequency.",
                 color = Palette.textDim,
+                fontSize = 12.sp,
             )
+        }
+        if (!useMeter) {
+            PhoneSweepPanel(vm)
             return@Column
         }
         Text(
@@ -156,7 +166,7 @@ private fun SetupDropdown(row: BodeSetupRow, onSelect: (Int) -> Unit) {
 }
 
 @Composable
-private fun SummaryCard(s: BodeSummary) {
+internal fun SummaryCard(s: BodeSummary) {
     Column(Modifier.fillMaxWidth().background(Palette.surface, RoundedCornerShape(12.dp)).padding(12.dp)) {
         Text("Analysis: ${s.kind.label}" + (s.order?.let { ", order $it" } ?: ""), color = Palette.text, fontSize = 15.sp)
         val lines = listOfNotNull(
@@ -174,7 +184,7 @@ private fun SummaryCard(s: BodeSummary) {
 }
 
 @Composable
-private fun BodePlot(points: List<BodePoint>, summary: BodeSummary?, modifier: Modifier) {
+internal fun BodePlot(points: List<BodePoint>, summary: BodeSummary?, modifier: Modifier, emptyText: String = "No sweep data yet. Press Run, or start a sweep on the meter.") {
     var cursor by remember { mutableStateOf<Float?>(null) }
     val textPaint = remember {
         Paint().apply {
@@ -185,7 +195,7 @@ private fun BodePlot(points: List<BodePoint>, summary: BodeSummary?, modifier: M
     }
     Box(modifier.background(Palette.surface, RoundedCornerShape(12.dp)).padding(6.dp)) {
         if (points.size < 2) {
-            Text("No sweep data yet. Press Run, or start a sweep on the meter.", color = Palette.textDim, modifier = Modifier.align(Alignment.Center).padding(16.dp))
+            Text(emptyText, color = Palette.textDim, modifier = Modifier.align(Alignment.Center).padding(16.dp))
             return@Box
         }
         val fMin = points.minOf { it.freq }

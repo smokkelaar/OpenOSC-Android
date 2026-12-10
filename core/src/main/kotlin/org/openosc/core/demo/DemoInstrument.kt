@@ -217,28 +217,43 @@ class DemoInstrument(
     }
 
     /**
-     * The part on the demo's component tester: the generator (0..3.3 V sine) drives it through
-     * the sense resistor; CH1 sits on the part and CH2 on the generator output.
+     * The part on the demo's component tester or impedance sweep: the generator (0..3.3 V sine)
+     * drives it through the sense resistor; CH1 sits on the part and CH2 on the generator
+     * output. FILTER is a two-pole 1 kHz low-pass for the Bode sweep instead: CH1 on its input
+     * (the generator), CH2 on its output. AC coupling removes each channel's DC.
      */
     private fun partAcquire(part: String, n: Int, dt: Double, t0: Double): Array<FloatArray> {
         val w = 2 * PI * genFreq
         val r = demoSense
         val a = FloatArray(n)
         val b = FloatArray(n)
-        // Steady-state phasor of the part's share of the AC drive, and its DC share.
-        val (mag, ph, dc) = when (part) {
-            "RES" -> Triple(1000.0 / (1000.0 + r), 0.0, 1000.0 / (1000.0 + r))
-            "CAP" -> { // 1 µF
-                val xc = 1 / (w * 1e-6)
-                Triple(xc / hypot(r, xc), -atan2(r, xc), 1.0)
+        if (part == "FILTER" || part == "THRU") {
+            // Butterworth: H = 1 / (1 − x² + j·x/Q), x = f/1 kHz, Q = 0.707. THRU: both probes on the generator.
+            val x = genFreq / 1000.0
+            val re = 1 - x * x
+            val im = x / 0.7071
+            val mag = if (part == "THRU") 1.0 else 1 / hypot(re, im)
+            val ph = if (part == "THRU") 0.0 else -atan2(im, re)
+            val dcA = if (chAc[0]) 0.0 else 1.65
+            val dcB = if (chAc[1]) 0.0 else 1.65
+            for (i in 0 until n) {
+                val t = t0 + i * dt
+                a[i] = (dcA + 1.65 * sin(w * t) + 0.004 * random.nextGaussian()).toFloat()
+                b[i] = (dcB + 1.65 * mag * sin(w * t + ph) + 0.004 * random.nextGaussian()).toFloat()
             }
-            "IND" -> { // 100 mH with a 40 Ω winding
-                val rl = 40.0
-                val xl = w * 0.1
-                Triple(hypot(rl, xl) / hypot(r + rl, xl), atan2(xl, rl) - atan2(xl, r + rl), rl / (r + rl))
-            }
-            else -> Triple(1.0, 0.0, 1.0)
+            return arrayOf(a, b)
         }
+        // The part's impedance at the drive frequency and at DC (re, im in ohms).
+        val (zr, zi) = partImpedance(part, w)
+        val (z0r, _) = partImpedance(part, 0.0)
+        // Divider share Z/(R+Z) as a phasor, and the DC share.
+        val dr = r + zr
+        val den = dr * dr + zi * zi
+        val shRe = (zr * dr + zi * zi) / den
+        val shIm = (zi * dr - zr * zi) / den
+        val mag = hypot(shRe, shIm)
+        val ph = atan2(shIm, shRe)
+        val dc = if (z0r.isInfinite()) 1.0 else z0r / (r + z0r)
         val table = if (part == "DIODE") diodeTable ?: buildDiodeTable(r).also { diodeTable = it } else null
         for (i in 0 until n) {
             val t = t0 + i * dt
@@ -247,7 +262,37 @@ class DemoInstrument(
             a[i] = (v + 0.004 * random.nextGaussian()).toFloat()
             b[i] = (drive + 0.004 * random.nextGaussian()).toFloat()
         }
+        if (chAc[0]) {
+            val m = if (table != null) a.average().toFloat() else (1.65 * dc).toFloat()
+            for (i in 0 until n) a[i] -= m
+        }
+        if (chAc[1]) for (i in 0 until n) b[i] -= 1.65f
         return arrayOf(a, b)
+    }
+
+    /**
+     * Impedance of a demo part at angular frequency [w] (0 for DC): a 1 kΩ resistor, a 1 µF
+     * capacitor, a 100 mH coil with 40 Ω winding, or a woofer (Re 6.4 Ω, Le 0.4 mH, Fs 55 Hz,
+     * Qms 3.5, Qes 0.45) whose motional part is a parallel RLC.
+     */
+    private fun partImpedance(part: String, w: Double): Pair<Double, Double> = when (part) {
+        "RES" -> 1000.0 to 0.0
+        "CAP" -> if (w == 0.0) Double.POSITIVE_INFINITY to 0.0 else 0.0 to -1 / (w * 1e-6)
+        "IND" -> 40.0 to w * 0.1
+        "SPEAKER" -> {
+            val re = 6.4
+            if (w == 0.0) {
+                re to 0.0
+            } else {
+                val ws = 2 * PI * 55.0
+                val res = re * 3.5 / 0.45
+                // Zmot = Res / (1 + j·Qms·(w/ws − ws/w))
+                val y = 3.5 * (w / ws - ws / w)
+                val d = 1 + y * y
+                (re + res / d) to (w * 0.4e-3 - res * y / d)
+            }
+        }
+        else -> 1e9 to 0.0
     }
 
     /** A silicon diode (Is 2.5 nA, n·Vt 50 mV) behind [r]: its voltage for drives of −4..4 V. */
@@ -628,7 +673,7 @@ class DemoInstrument(
             "SOUR:ARB:POIN" -> reply(arbCodes.size.toString())
             "DEMO:PART" -> if (query) reply(demoPart ?: "OFF") else {
                 val parts = arg.split(',').map { it.trim().uppercase() }
-                demoPart = parts[0].takeIf { it in listOf("RES", "CAP", "IND", "DIODE") }
+                demoPart = parts[0].takeIf { it in listOf("RES", "CAP", "IND", "DIODE", "SPEAKER", "FILTER", "THRU") }
                 parts.getOrNull(1)?.toDoubleOrNull()?.takeIf { it > 0 }?.let { demoSense = it }
                 diodeTable = null
             }

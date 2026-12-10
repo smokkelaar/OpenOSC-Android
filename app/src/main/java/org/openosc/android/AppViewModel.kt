@@ -35,6 +35,7 @@ import org.openosc.core.analysis.MaskTest
 import org.openosc.core.analysis.ProcessedFrame
 import org.openosc.core.analysis.ProcessingOptions
 import org.openosc.core.bode.BodeControl
+import org.openosc.core.bode.PhoneSweep
 import org.openosc.core.demo.DemoInstrument
 import org.openosc.core.dmm.MeterControl
 import org.openosc.core.dsp.FftWindow
@@ -112,6 +113,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val session: StateFlow<ScpiSession?> = _session
     private val _bode = MutableStateFlow<BodeControl?>(null)
     val bode: StateFlow<BodeControl?> = _bode
+    private val _phoneSweep = MutableStateFlow<PhoneSweep?>(null)
+    val phoneSweep: StateFlow<PhoneSweep?> = _phoneSweep
     private val _files = MutableStateFlow<FileStore?>(null)
     val files: StateFlow<FileStore?> = _files
 
@@ -368,6 +371,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _meter.value = MeterControl(session, scope)
                 _generator.value = GeneratorControl(session, scope)
                 _bode.value = BodeControl(session, scope)
+                _phoneSweep.value = PhoneSweep(session, engine, scope).also { ps ->
+                    ps.onFinished = {
+                        if (transport is DemoInstrument) engine.command("DEMO:PART OFF")
+                        _generator.value?.refresh()
+                    }
+                }
                 _files.value = FileStore(session)
                 assistant.attach(_meter.value!!)
                 engine.start()
@@ -393,6 +402,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         assistant.detach()
         _generator.value?.stopSweep()
         _bode.value?.stop()
+        _phoneSweep.value?.stop()
         _meter.value?.stop()
         _engine.value?.stop()
         _session.value?.let { s ->
@@ -408,6 +418,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _meter.value = null
         _generator.value = null
         _bode.value = null
+        _phoneSweep.value = null
         _files.value = null
         _session.value = null
         _processed.value = null

@@ -70,6 +70,17 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Finds the filter type, −3 dB corners, bandwidth, roll-off and order, the RC time constant
   of a single pole, the 0 dB crossing and the phase margin. Tap the plot for a readout.
 - Edits the meter's sweep setup and exports the points as CSV.
+- **Phone sweep**, for firmware without a Bode analyser or when you want more: the phone
+  steps the generator, picks the time base and V/div for every frequency, and measures gain
+  and phase from both channels with a windowed DFT (frame ratios are averaged, so trigger
+  jitter does not matter). It adds points around peaks, corners and resonances by itself.
+- **Impedance curve** with the component tester's wiring (sense resistor, CH1 on the part):
+  |Z| and phase against frequency, named as resistor, capacitor (C, ESR), coil (L, winding
+  R), series or parallel resonance (f₀, Q), or a loudspeaker with its Thiele–Small
+  parameters (Re, Fs, Zmax, Qms, Qes, Qts, Le). Enter Re from the meter's Ω range for the
+  best Q values.
+- Thru calibration: clip both probes to the generator once, and later sweeps divide out the
+  gain and phase difference between the two channels.
 
 **Tools**
 - Screenshot of the meter's screen, saved as PNG.
@@ -88,8 +99,8 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Share pictures and CSV files straight to chat, mail or Drive.
 
 **Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
-files, settings and parts on the component tester), so the whole app can be tried without
-a meter.
+files, settings, parts on the component tester, and a filter, a woofer and other parts for
+the phone sweep), so the whole app can be tried without a meter.
 
 ## Connecting
 
