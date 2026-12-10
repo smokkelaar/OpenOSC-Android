@@ -325,8 +325,13 @@ fun WaveformView(
                     val l = max(0f, x0)
                     val r = min(w, max(x1, x0 + 3 * density))
                     nc.drawRoundRect(l, top, r, top + laneH, 4 * density, 4 * density, fillPaint)
-                    val label = d.label(hex = hexBytes)
-                    val tw = textPaint.measureText(label)
+                    // A narrow box (a CAN length field) gets the short form, such as "5" for "DLC 5".
+                    var label = d.label(hex = hexBytes)
+                    var tw = textPaint.measureText(label)
+                    if (r - l <= tw + 4 * density && (d.kind == DecodedKind.LENGTH || d.kind == DecodedKind.CHECKSUM) && label.contains(' ')) {
+                        label = label.substringAfterLast(' ')
+                        tw = textPaint.measureText(label)
+                    }
                     if (r - l > tw + 4 * density) {
                         textPaint.color = color.toArgb()
                         nc.drawText(label, (l + r) / 2 - tw / 2, top + laneH - 5 * density, textPaint)
