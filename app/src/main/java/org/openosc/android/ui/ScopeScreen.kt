@@ -90,6 +90,7 @@ fun ScopeScreen(vm: AppViewModel) {
     val view by vm.view.collectAsState()
     val processing by vm.processing.collectAsState()
     val localWindow by vm.localWindow.collectAsState()
+    val searchMarks by vm.searchMarks.collectAsState()
     val reference by vm.reference.collectAsState()
     val meter by vm.meter.collectAsState()
     val meterReading by (meter?.reading ?: MutableStateFlow(null)).collectAsState()
@@ -258,6 +259,8 @@ fun ScopeScreen(vm: AppViewModel) {
                     triggerState = st?.triggerState,
                     onGesture = ::onGesture,
                     modifier = Modifier.fillMaxSize(),
+                    marks = searchMarks.first,
+                    markSelected = searchMarks.second,
                 )
                 ChannelLegend(s, view, processing.math, mathAuto, window, Modifier.align(Alignment.TopEnd).padding(6.dp))
                 Column(Modifier.align(Alignment.BottomStart).padding(start = 22.dp, bottom = if (processed?.decoded?.isNotEmpty() == true) 24.dp else 4.dp)) {

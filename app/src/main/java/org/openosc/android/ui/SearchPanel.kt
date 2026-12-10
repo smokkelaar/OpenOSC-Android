@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +45,7 @@ internal fun SearchPanel(vm: AppViewModel, p: ProcessedFrame?, stopped: Boolean,
     var limitText by rememberSaveable { mutableStateOf("") }
     var levelText by rememberSaveable { mutableStateOf("") }
     var current by remember { mutableIntStateOf(-1) }
+    DisposableEffect(Unit) { onDispose { vm.searchMarks.value = emptyList<Pair<Double, Double?>>() to -1 } }
     Panel("Search the record", onClose) {
         ChoiceRow(null, EventSearch.Kind.entries.toList(), kind, { it.label }) {
             kind = it
@@ -92,10 +95,12 @@ internal fun SearchPanel(vm: AppViewModel, p: ProcessedFrame?, stopped: Boolean,
             }
         }
         if (result == null) {
+            LaunchedEffect(Unit) { vm.searchMarks.value = emptyList<Pair<Double, Double?>>() to -1 }
             Text("No trace on ${chName(channel)}.", color = Palette.textDim, fontSize = 12.sp)
             return@Panel
         }
         val events = result.events
+        LaunchedEffect(result, current) { vm.searchMarks.value = events.map { it.t to it.width } to current }
         val levels = if (kind == EventSearch.Kind.RUNT) {
             "between ${Units.format(result.low, "V", 3)} and ${Units.format(result.high, "V", 3)}"
         } else {

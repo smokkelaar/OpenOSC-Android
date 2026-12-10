@@ -156,6 +156,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Local view window (seconds, trigger-relative) while stopped; null follows the instrument. */
     val localWindow = MutableStateFlow<Pair<Double, Double>?>(null)
 
+    /** Search matches to mark on the plot (start, width) and the selected one. */
+    val searchMarks = MutableStateFlow<Pair<List<Pair<Double, Double?>>, Int>>(emptyList<Pair<Double, Double?>>() to -1)
+
     val reference = MutableStateFlow<List<ReferenceTrace>>(emptyList())
 
     /** Pass/fail against the REF waveform. */

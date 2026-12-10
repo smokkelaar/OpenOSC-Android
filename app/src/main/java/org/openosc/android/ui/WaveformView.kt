@@ -100,6 +100,10 @@ fun WaveformView(
     triggerState: String?,
     onGesture: (PlotGesture) -> Unit,
     modifier: Modifier = Modifier,
+    /** Search matches (start time, width), marked along the top of the plot. */
+    marks: List<Pair<Double, Double?>> = emptyList(),
+    /** The selected match, drawn brighter. */
+    markSelected: Int = -1,
 ) {
     val density = LocalDensity.current.density
     val persistence = remember { Persistence() }
@@ -271,6 +275,16 @@ fun WaveformView(
                     nc.drawPath(path, fillPaint)
                     textPaint.color = Palette.background.toArgb()
                     nc.drawText("$ch", 3 * density, y + 4 * density, textPaint)
+                }
+                // Search matches: a bar along the top over each match's width (at least a tick).
+                if (marks.isNotEmpty()) {
+                    for ((i, m) in marks.withIndex()) {
+                        val x0 = xOf(m.first)
+                        val x1 = maxOf(xOf(m.first + (m.second ?: 0.0)), x0 + 2 * density)
+                        if (x1 < 0f || x0 > w) continue
+                        fillPaint.color = (if (i == markSelected) Palette.accent else Palette.warn).toArgb()
+                        nc.drawRect(x0, 0f, x1, (if (i == markSelected) 6f else 4f) * density, fillPaint)
+                    }
                 }
                 val tx = xOf(0.0)
                 if (tx in 0f..w) {
