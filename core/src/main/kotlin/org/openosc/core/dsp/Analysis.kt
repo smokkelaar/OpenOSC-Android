@@ -34,6 +34,9 @@ enum class DecodedKind {
 
     /** An infrared remote's device address and its repeat code. */
     DEVICE, REPEAT,
+
+    /** CAN and LIN: frame identifier, data length, CRC or checksum, acknowledge, bus error, LIN sync. */
+    ID, LENGTH, CHECKSUM, ACK, ERROR, SYNC,
 }
 
 data class DecodedItem(
@@ -46,9 +49,23 @@ data class DecodedItem(
     val nack: Boolean = false,
     val read: Boolean = false,
     val isBreak: Boolean = false,
+    /** A 29-bit (extended) CAN identifier. */
+    val wide: Boolean = false,
+    /** Extra text: the kind of checksum, a bus error's name, "SOF" or "break". */
+    val note: String? = null,
 ) {
     fun label(hex: Boolean = true): String = when (kind) {
-        DecodedKind.START -> "S"
+        DecodedKind.START -> note ?: "S"
+        DecodedKind.ID -> when {
+            note == "LIN" -> "ID %02X".format(value)
+            wide -> "ID %08X".format(value)
+            else -> "ID %03X".format(value)
+        } + if (read) " RTR" else ""
+        DecodedKind.LENGTH -> "DLC $value"
+        DecodedKind.CHECKSUM -> if (note == "CRC") "CRC %04X".format(value) else "CHK %02X".format(value)
+        DecodedKind.ACK -> if (nack) "no ACK" else "ACK"
+        DecodedKind.ERROR -> note ?: "ERR"
+        DecodedKind.SYNC -> "SYNC"
         DecodedKind.STOP -> "P"
         DecodedKind.RESTART -> "Sr"
         DecodedKind.ADDRESS -> "@" + "%02X".format(value) + if (read) " R" else " W"
@@ -62,7 +79,7 @@ data class DecodedItem(
             value in 32..126 -> "'${value.toChar()}'"
             else -> "%02X".format(value)
         }
-    } + (if (nack) " NAK" else "") + (if (parityError || framingError) " !" else "")
+    } + (if (nack && kind != DecodedKind.ACK) " NAK" else "") + (if ((parityError || framingError) && kind != DecodedKind.ERROR) " !" else "")
 }
 
 /** Kotlin-friendly wrappers around [NativeDsp]. All return null when the native library is missing. */

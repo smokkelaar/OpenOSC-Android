@@ -310,11 +310,13 @@ fun WaveformView(
                     val x0 = xOf(d.tStart)
                     val x1 = xOf(d.tEnd)
                     if (x1 < 0 || x0 > w) continue
-                    val bad = d.parityError || d.framingError || d.nack
+                    val bad = d.parityError || d.framingError || d.nack || d.kind == DecodedKind.ERROR
                     val color = when {
                         bad -> Palette.bad
-                        d.kind == DecodedKind.ADDRESS -> Palette.warn
-                        d.kind == DecodedKind.START || d.kind == DecodedKind.STOP || d.kind == DecodedKind.RESTART -> Palette.ok
+                        d.kind == DecodedKind.ADDRESS || d.kind == DecodedKind.ID -> Palette.warn
+                        d.kind == DecodedKind.START || d.kind == DecodedKind.STOP || d.kind == DecodedKind.RESTART ||
+                            d.kind == DecodedKind.SYNC || d.kind == DecodedKind.ACK || d.kind == DecodedKind.CHECKSUM -> Palette.ok
+                        d.kind == DecodedKind.LENGTH -> Palette.textDim
                         else -> Palette.accent
                     }
                     fillPaint.color = color.copy(alpha = 0.28f).toArgb()

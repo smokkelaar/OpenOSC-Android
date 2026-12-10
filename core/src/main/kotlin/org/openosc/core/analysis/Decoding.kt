@@ -16,6 +16,13 @@ object Decoding {
      * narrowest pulses are single bits. Snaps to a standard rate within 6 %.
      */
     fun estimateBaud(v: FloatArray, dt: Double, threshold: Float): Double? {
+        val raw = rawBitRate(v, dt, threshold) ?: return null
+        val snap = standardBauds.minByOrNull { abs(it - raw) / it } ?: return raw
+        return if (abs(snap - raw) / snap < 0.06) snap else raw
+    }
+
+    /** The bit rate from the shortest runs between threshold crossings, not snapped. */
+    fun rawBitRate(v: FloatArray, dt: Double, threshold: Float): Double? {
         if (v.size < 16 || dt <= 0) return null
         val runs = ArrayList<Int>()
         var state = v[0] >= threshold
@@ -48,9 +55,7 @@ object Decoding {
             }
         }
         val bitSamples = if (bits > 0) sum / bits else shortest.toDouble()
-        val raw = 1.0 / (bitSamples * dt)
-        val snap = standardBauds.minByOrNull { abs(it - raw) / it } ?: return raw
-        return if (abs(snap - raw) / snap < 0.06) snap else raw
+        return 1.0 / (bitSamples * dt)
     }
 
     fun run(cfg: DecoderConfig, traces: Map<Int, DisplayTrace>): Pair<List<DecodedItem>, Double?> {
@@ -80,6 +85,20 @@ object Decoding {
                 val t = traces[cfg.channel] ?: return emptyList<DecodedItem>() to null
                 val v = t.samples()
                 return SoftDecoders.decodeNec(v, t.t0, t.dt, cfg.threshold ?: Analysis.midLevel(v), cfg.activeLow) to null
+            }
+            is DecoderConfig.Can -> {
+                val t = traces[cfg.channel] ?: return emptyList<DecodedItem>() to null
+                val v = t.samples()
+                val thr = cfg.threshold ?: Analysis.midLevel(v)
+                val rate = if (cfg.autoRate) rawBitRate(v, t.dt, thr)?.let { BusDecoders.snap(it, BusDecoders.canRates) } ?: cfg.bitRate else cfg.bitRate
+                return BusDecoders.decodeCan(v, t.t0, t.dt, thr, rate, cfg.dominantHigh) to rate
+            }
+            is DecoderConfig.Lin -> {
+                val t = traces[cfg.channel] ?: return emptyList<DecodedItem>() to null
+                val v = t.samples()
+                val thr = cfg.threshold ?: Analysis.midLevel(v)
+                val baud = if (cfg.autoBaud) rawBitRate(v, t.dt, thr)?.let { BusDecoders.snap(it, BusDecoders.linRates) } ?: cfg.baud else cfg.baud
+                return BusDecoders.decodeLin(v, t.t0, t.dt, thr, baud) to baud
             }
             is DecoderConfig.Spi -> {
                 val c = traces[cfg.sckChannel] ?: return emptyList<DecodedItem>() to null

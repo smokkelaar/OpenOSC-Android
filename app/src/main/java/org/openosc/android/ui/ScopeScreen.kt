@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.openosc.android.AppViewModel
+import org.openosc.android.Connection
 import org.openosc.android.CursorMode
 import org.openosc.android.TrendTarget
 import org.openosc.core.analysis.DecoderConfig
@@ -591,11 +593,13 @@ private fun DecodePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Uni
     val processing by vm.processing.collectAsState()
     val cfg = processing.decoder
     Panel("Protocol decoder (on the phone)", onClose) {
-        val kinds = listOf("Off", "UART", "I²C", "SPI", "1-Wire", "IR (NEC)")
+        val kinds = listOf("Off", "UART", "I²C", "SPI", "CAN", "LIN", "1-Wire", "IR (NEC)")
         val current = when (cfg) {
             is DecoderConfig.Uart -> "UART"
             is DecoderConfig.I2c -> "I²C"
             is DecoderConfig.Spi -> "SPI"
+            is DecoderConfig.Can -> "CAN"
+            is DecoderConfig.Lin -> "LIN"
             is DecoderConfig.OneWire -> "1-Wire"
             is DecoderConfig.NecIr -> "IR (NEC)"
             null -> "Off"
@@ -607,6 +611,8 @@ private fun DecodePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Uni
                         "UART" -> DecoderConfig.Uart()
                         "I²C" -> DecoderConfig.I2c()
                         "SPI" -> DecoderConfig.Spi()
+                        "CAN" -> DecoderConfig.Can()
+                        "LIN" -> DecoderConfig.Lin()
                         "1-Wire" -> DecoderConfig.OneWire()
                         "IR (NEC)" -> DecoderConfig.NecIr()
                         else -> null
@@ -637,6 +643,44 @@ private fun DecodePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Uni
                 ChoiceRow("Word", listOf(8, 16), cfg.bits, { "$it bit" }, Palette.ok) { b -> vm.updateProcessing { it.copy(decoder = cfg.copy(bits = b)) } }
                 SwitchRow("MSB first", cfg.msbFirst) { v -> vm.updateProcessing { it.copy(decoder = cfg.copy(msbFirst = v)) } }
             }
+            is DecoderConfig.Can -> {
+                ChoiceRow("Channel", listOf(1, 2, MATH_CHANNEL), cfg.channel, { if (it == MATH_CHANNEL) "CH1 − CH2" else "CH$it" }, Palette.channel(cfg.channel)) { c ->
+                    vm.updateProcessing {
+                        // The differential signal needs the math channel set to CH1 − CH2.
+                        val math = if (c == MATH_CHANNEL) org.openosc.core.dsp.MathOperation.SUB else it.math
+                        it.copy(decoder = cfg.copy(channel = c, dominantHigh = if (c == MATH_CHANNEL) true else cfg.dominantHigh), math = math)
+                    }
+                }
+                ChoiceRow("Probe on", listOf(true, false), cfg.dominantHigh, { if (it) "CAN-H / differential" else "CAN-L / RX pin" }, Palette.ok) { d ->
+                    vm.updateProcessing { it.copy(decoder = cfg.copy(dominantHigh = d)) }
+                }
+                SwitchRow("Detect the bit rate" + (p?.decodedBaud?.let { " (${formatRate(it)})" } ?: ""), cfg.autoRate) { a -> vm.updateProcessing { it.copy(decoder = cfg.copy(autoRate = a)) } }
+                if (!cfg.autoRate) {
+                    ChoiceRow("Bit rate", listOf(50e3, 100e3, 125e3, 250e3, 500e3, 1e6), cfg.bitRate, { formatRate(it) }, Palette.ok) { b ->
+                        vm.updateProcessing { it.copy(decoder = cfg.copy(bitRate = b)) }
+                    }
+                }
+                Text(
+                    "Classic CAN, 11- and 29-bit identifiers, with the CRC and ACK checked. Probe CAN-H against ground, or CAN-H on CH1 and " +
+                        "CAN-L on CH2 for the differential signal. Use a time base that fits a whole frame (about 50 µs/div at 500 kbit/s) and " +
+                        "enough points for 4 or more samples per bit.",
+                    color = Palette.textDim, fontSize = 12.sp,
+                )
+            }
+            is DecoderConfig.Lin -> {
+                ChoiceRow("Channel", listOf(1, 2), cfg.channel, { "CH$it" }, Palette.channel(cfg.channel)) { c -> vm.updateProcessing { it.copy(decoder = cfg.copy(channel = c)) } }
+                SwitchRow("Detect the baud rate" + (p?.decodedBaud?.let { " (${it.toInt()})" } ?: ""), cfg.autoBaud) { a -> vm.updateProcessing { it.copy(decoder = cfg.copy(autoBaud = a)) } }
+                if (!cfg.autoBaud) {
+                    ChoiceRow("Baud", listOf(2400.0, 9600.0, 10417.0, 19200.0), cfg.baud, { it.toInt().toString() }, Palette.ok) { b ->
+                        vm.updateProcessing { it.copy(decoder = cfg.copy(baud = b)) }
+                    }
+                }
+                Text(
+                    "LIN bus against ground (12 V idle): break, sync, the identifier with its parity and the checksum (classic or enhanced). " +
+                        "Use the 10× probe setting or a divider for 12 V, and about 1–2 ms/div.",
+                    color = Palette.textDim, fontSize = 12.sp,
+                )
+            }
             is DecoderConfig.OneWire -> {
                 ChoiceRow("Channel", listOf(1, 2), cfg.channel, { "CH$it" }, Palette.channel(cfg.channel)) { c -> vm.updateProcessing { it.copy(decoder = cfg.copy(channel = c)) } }
                 Text("Standard speed. Use about 50–200 µs/div and enough points that a sample is shorter than 2 µs.", color = Palette.textDim, fontSize = 12.sp)
@@ -647,6 +691,37 @@ private fun DecodePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Uni
                 Text("Probe the output of an IR receiver module (TSOP and similar). One code takes about 70 ms: use 10 ms/div and a falling-edge trigger.", color = Palette.textDim, fontSize = 12.sp)
             }
             null -> Unit
+        }
+        val connection by vm.connection.collectAsState()
+        if ((connection as? Connection.Connected)?.demo == true) {
+            // The demo can put a bus on CH2, with the scope set up to catch one message.
+            var sig by rememberSaveable { mutableStateOf("PWM") }
+            ChoiceRow("Demo CH2", listOf("PWM", "UART", "CAN", "LIN"), sig, { it }, Palette.channel(2)) { k ->
+                sig = k
+                val e = vm.engine.value ?: return@ChoiceRow
+                e.command("DEMO:SIG2 $k")
+                if (k == "PWM") return@ChoiceRow
+                e.setTriggerSource(2)
+                e.setTriggerSlope(k == "CAN")
+                e.setTriggerLevel(if (k == "CAN") 3.0 else 1.65)
+                e.setTimeScale(
+                    when (k) {
+                        "UART" -> 200e-6
+                        "CAN" -> 50e-6
+                        else -> 500e-6
+                    },
+                )
+                e.setTriggerPosition(10.0)
+                vm.updateProcessing {
+                    it.copy(
+                        decoder = when (k) {
+                            "UART" -> DecoderConfig.Uart(channel = 2)
+                            "CAN" -> DecoderConfig.Can(channel = 2)
+                            else -> DecoderConfig.Lin(channel = 2)
+                        },
+                    )
+                }
+            }
         }
         val items = p?.decoded.orEmpty()
         if (items.isNotEmpty()) {
@@ -905,4 +980,11 @@ private fun VideoTrigger(e: ScopeEngine) {
         }
     }
     Text("Set the polarity to the sync pulses (negative for normal video) and the level halfway between sync tip and blanking.", color = Palette.textDim, fontSize = 12.sp)
+}
+
+/** A bit rate as 500k, 83.3k or 1M. */
+private fun formatRate(r: Double): String = when {
+    r >= 1e6 -> "%.3g".format(java.util.Locale.ROOT, r / 1e6).trimEnd('0').trimEnd('.') + "M"
+    r >= 1e3 -> "%.3g".format(java.util.Locale.ROOT, r / 1e3).let { if (it.contains('.')) it.trimEnd('0').trimEnd('.') else it } + "k"
+    else -> r.toInt().toString()
 }

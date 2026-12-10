@@ -96,6 +96,68 @@ class DemoInstrument(
     val signalFrequency1 = 1000.0
     val signalFrequency2 = 5000.0
 
+    // CH2's demo signal (DEMO:SIG2 PWM|UART|CAN|LIN): a bus for the protocol decoders.
+    private var sig2 = "PWM"
+    private var busBits: List<IntArray> = emptyList()
+    private var busRate = 0.0
+    private var busPeriod = 0.0
+    private var busHigh = 3.3
+    private var busLow = 0.0
+
+    private fun setBus(kind: String) {
+        sig2 = kind
+        fun uart(bytes: List<Int>) = bytes.flatMap { b -> listOf(0) + List(8) { (b shr it) and 1 } + listOf(1) }
+        when (kind) {
+            "UART" -> {
+                busRate = 115200.0
+                busPeriod = 2e-3
+                busBits = listOf(uart("Hello from OpenOSC\r\n".map { it.code }).toIntArray())
+                busHigh = 3.3
+                busLow = 0.0
+            }
+            "CAN" -> {
+                // An OBD-II reply (engine speed), a body frame and an extended diagnostic request,
+                // as CAN-H: 2.5 V recessive, 3.5 V dominant, logic 1 = recessive.
+                busRate = 500e3
+                busPeriod = 1e-3
+                busBits = listOf(
+                    org.openosc.core.analysis.BusDecoders.encodeCan(0x7E8, byteArrayOf(0x04, 0x41, 0x0C, 0x1A, 0xF8.toByte())),
+                    org.openosc.core.analysis.BusDecoders.encodeCan(0x3B5, byteArrayOf(0x10, 0x00, 0x7F, 0x22)),
+                    org.openosc.core.analysis.BusDecoders.encodeCan(0x18DB33F1, byteArrayOf(0x02, 0x01, 0x0D), extended = true),
+                ).map { it.toIntArray() }
+                busHigh = 2.5 // recessive
+                busLow = 3.5 // dominant
+            }
+            "LIN" -> {
+                // A LIN frame as seen on a transceiver's RX pin: break, sync, id 0x21, four data bytes.
+                busRate = 19200.0
+                busPeriod = 10e-3
+                val pid = org.openosc.core.analysis.BusDecoders.linPid(0x21)
+                val data = listOf(0x80, 0x3C, 0x00, 0x11)
+                val chk = org.openosc.core.analysis.BusDecoders.linChecksum(data, pid)
+                busBits = listOf((List(13) { 0 } + listOf(1) + uart(listOf(0x55, pid) + data + chk)).toIntArray())
+                busHigh = 3.3
+                busLow = 0.0
+            }
+            else -> {
+                sig2 = "PWM"
+                busBits = emptyList()
+            }
+        }
+    }
+
+    /** The bus on CH2 at time [t]: one message per period, starting at t = 0 of each period. */
+    private fun busLevel(t: Double, phase: Double): Double {
+        val shifted = t + phase / (2 * PI) * busPeriod
+        val k = floor(shifted / busPeriod).toLong()
+        var x = shifted - k * busPeriod
+        if (x < 0) x += busPeriod
+        val bits = busBits[(((k % busBits.size) + busBits.size) % busBits.size).toInt()]
+        val i = (x * busRate).toInt()
+        val bit = if (i < bits.size) bits[i] else 1
+        return (if (bit == 1) busHigh else busLow) + 0.015 * random.nextGaussian()
+    }
+
     private val extras = DemoExtras({ clock() / 1_000_000 }, random, ::screenBmp, ::captureCsv)
 
     // ---------------------------------------------------------------- transport
@@ -200,7 +262,7 @@ class DemoInstrument(
             val w = 2 * PI * signalFrequency1
             1.0 * sin(w * t + phase) + 0.05 * sin(3 * w * t + 3 * phase) + 0.01 * random.nextGaussian()
         }
-        else -> {
+        else -> if (busBits.isNotEmpty()) busLevel(t, phase) else {
             val period = 1.0 / signalFrequency2
             var x = ((t + phase / (2 * PI) * period) / period) % 1.0
             if (x < 0) x += 1.0
@@ -730,6 +792,7 @@ class DemoInstrument(
                 }
             }
             "SOUR:ARB:POIN" -> reply(arbCodes.size.toString())
+            "DEMO:SIG2" -> if (query) reply(sig2) else setBus(arg.trim().uppercase())
             "DEMO:PART" -> if (query) reply(demoPart ?: "OFF") else {
                 val parts = arg.split(',').map { it.trim().uppercase() }
                 demoPart = parts[0].takeIf { it in listOf("RES", "CAP", "IND", "DIODE", "SPEAKER", "FILTER", "THRU") }

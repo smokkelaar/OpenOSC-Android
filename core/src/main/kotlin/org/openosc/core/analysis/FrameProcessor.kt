@@ -36,6 +36,26 @@ sealed class DecoderConfig {
     /** NEC infrared remote codes on an IR receiver's output. */
     data class NecIr(val channel: Int = 1, val activeLow: Boolean = true, override val threshold: Float? = null) : DecoderConfig()
 
+    /**
+     * Classic CAN on one channel: CAN-H or CH1 − CH2 (math) with [dominantHigh], or CAN-L or a
+     * transceiver's RX pin without it.
+     */
+    data class Can(
+        val channel: Int = 1,
+        val bitRate: Double = 500e3,
+        val autoRate: Boolean = true,
+        val dominantHigh: Boolean = true,
+        override val threshold: Float? = null,
+    ) : DecoderConfig()
+
+    /** LIN on the bus wire (idle high): break, sync, protected id, data and checksum. */
+    data class Lin(
+        val channel: Int = 1,
+        val baud: Double = 19200.0,
+        val autoBaud: Boolean = true,
+        override val threshold: Float? = null,
+    ) : DecoderConfig()
+
     data class Spi(
         val sckChannel: Int = 1,
         val dataChannel: Int = 2,

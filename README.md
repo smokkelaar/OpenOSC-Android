@@ -25,6 +25,10 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - FFT with five windows, harmonic markers, THD and SINAD.
 - Protocol decoding of UART (with automatic baud-rate detection), I²C, SPI, 1-Wire and NEC
   infrared remotes, drawn as a lane under the trace.
+- CAN (classic, 11- and 29-bit identifiers) with the bit rate detected, bit stuffing
+  removed and the CRC and ACK checked; probe CAN-H, CAN-L, a transceiver's RX pin, or both
+  wires for the differential signal (CH1 − CH2). LIN with break, sync, the identifier's
+  parity and the classic or enhanced checksum.
 - Trigger types: edge, pulse width, runt, rise/fall time and video (PAL/NTSC, field or line).
 - History: the last 100 frames stay on the phone, so you can slide back after a glitch.
 - Mask test against REF: every frame is checked, with a beep and a stop on the first failure.
@@ -116,7 +120,8 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 
 **Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
 files, settings, parts on the component tester, and a filter, a woofer and other parts for
-the phone sweep), so the whole app can be tried without a meter.
+the phone sweep, an RC for the step check, and a UART, CAN or LIN bus on CH2 for the
+decoders), so the whole app can be tried without a meter.
 
 ## Connecting
 

@@ -132,6 +132,13 @@ class ScreenshotTour {
         settle(1500)
         shot("06-scope-step")
         compose.onNodeWithText("Close").performClick()
+        // CAN on the demo's CH2: the decoder lane under the trace and the frame list.
+        compose.onNodeWithText("Decode").performScrollTo().performClick()
+        compose.onAllNodesWithText("CAN").onLast().performScrollTo().performClick()
+        waitFor(8000, "a CAN frame") { vm.processed.value?.decoded?.any { it.kind == org.openosc.core.dsp.DecodedKind.CHECKSUM } == true }
+        settle(1500)
+        shot("07-scope-can")
+        compose.onNodeWithText("Close").performClick()
     }
 
     @Test
