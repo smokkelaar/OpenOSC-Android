@@ -85,6 +85,15 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   needle's closing bump; with two pulses on screen the rpm and duty. Lambda (oxygen)
   sensors: rich and lean levels, the switching rate and the lean-to-rich and rich-to-lean
   times, so a lazy or stuck sensor shows up.
+- Ignition coils on the primary (the coil's negative, with the 10× probe): the dwell and the
+  point where the igniter limits the current, the firing spike, the spark's duration, voltage
+  and slope (a rising spark line means resistance in the plug gap, lead or boot; a short or a
+  long spark points at the plug or the mixture), and the coil's ringing after the spark,
+  which shorted turns damp to one or two oscillations.
+- Cam and crank timing from both sensors at once (crank wheel on CH1, cam sensor on CH2):
+  every cam edge in crankshaft degrees after the wheel's gap, over the whole 720° cycle, and
+  against the known-good angle for the engine a belt or chain that has jumped a tooth (one
+  tooth is 6° on a 60−2 wheel) or a stretched chain, without opening the engine.
 - Speed sensors: rpm from a Hall, optical or inductive pickup; a crankshaft trigger wheel
   (60−2, 36−1, …) is recognised from its gap, so no tooth count is needed, and an uneven
   tooth spacing (a damaged tooth, a loose sensor) is flagged.
@@ -96,10 +105,26 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   starts too early, resets or confuses chips), the overshoot, the time to settle within 2 %,
   a rail that had not discharged before the start (no power-on reset), the levels against the
   nominal ones, and the order and delay between the two rails.
+- Switch-mode converters on the switch node (a buck's or boost's switch, diode and inductor):
+  the switching frequency and duty, and with the input and output voltage entered how far the
+  duty is above the lossless value; continuous or discontinuous inductor current (the node then
+  rings around the output, with the ring's frequency); skipped pulses and long pauses (burst
+  mode, or hiccup from a short); a duty that swings slowly from pulse to pulse, the sign of an
+  unstable control loop and most often of a dried-out output capacitor; and the edge spikes.
+  The scope's own timing steps are taken into account, so the sampling is not taken for jitter.
 - Battery internal resistance from a load step, like the testers for 18650 cells: with the
   scope rolling, a known load resistor goes on for a second or two; the instant drop (and
   rise when it goes off) gives the ohmic resistance, the further sag the chemistry's
   polarisation. A cell's resistance rises as it wears.
+- Potentiometers and position sensors (a throttle or pedal sensor, a volume pot, a joystick):
+  swept by hand while the scope rolls, every spot where a worn track loses the wiper is found
+  with its place in the travel, so the same spot on every sweep stands out; a scratchy track
+  and the end voltages (in % of the supply) too.
+- Audio amplifiers, input against output with the generator's sine: the gain and phase, the
+  distortion the amplifier adds (the generator's own harmonics, scaled by the gain and delay,
+  are taken off), and where in the cycle it sits, which names the cause: crossover distortion
+  from an output stage with too little bias, clipping, or slew-rate limiting. The DC on the
+  output, which cooks a loudspeaker's voice coil, too.
 - Coil saturation by the pulse test: the generator's short pulses switch the coil across a
   supply with a MOSFET, and CH1 watches the current through a shunt. The straight start of the
   ramp gives the inductance; where the ramp bends, the phone gives the currents at which L has
@@ -199,7 +224,7 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 
 **Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
 files, settings, parts on the component tester, and a filter, a woofer and other parts for
-the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, an I²C clock with weak or strong pull-ups, a board switching on its 3.3 and 1.8 V rails, a 1 MHz clock with spread spectrum or jitter, a 230/12 V mains transformer, a 14-pole brushless motor, a 100 µH coil on a pulse tester, an 18650 cell under a switched load, a car battery, injectors and lambda sensors for the car checks, and a UART,
+the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, an I²C clock with weak or strong pull-ups, a board switching on its 3.3 and 1.8 V rails, a 1 MHz clock with spread spectrum or jitter, a 230/12 V mains transformer, a 14-pole brushless motor, a 100 µH coil on a pulse tester, an 18650 cell under a switched load, a 12 → 5 V buck converter (steady, light load, skipping or with an oscillating loop), a throttle sensor with a worn track, an amplifier on CH2 (clean, under-biased, clipping or with DC on its output), a car battery, injectors, ignition coils, a cam and crank pair and lambda sensors for the car checks, and a UART,
 CAN or LIN bus on CH2 for the decoders), so the whole app can be tried without a meter.
 
 ## Connecting
@@ -211,7 +236,12 @@ CAN or LIN bus on CH2 for the decoders), so the whole app can be tried without a
   also opens by itself when the meter is plugged in. The app uses the CDC (virtual COM)
   interface directly, no drivers needed.
 - **Wi-Fi**: with the wireless module, join the meter's access point (`192.168.4.1`) or the
-  same network (`openosc.local`); the app uses SCPI port 5025.
+  same network (`openosc.local`); the app uses SCPI port 5025. `address:port` reaches another
+  port.
+- **Firmware emulator**: [tools/firmware-emulator](tools/firmware-emulator/README.md) runs the
+  OpenOSC firmware's own SCPI engine on a PC with a simulated scope, DMM and generator. Connect
+  to the PC's address over Wi-Fi (`10.0.2.2` from the Android emulator). CI tests the app's core
+  against it.
 
 ## Install
 

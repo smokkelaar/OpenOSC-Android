@@ -124,7 +124,7 @@ fun ConnectScreen(vm: AppViewModel) {
 
         Card("Wi-Fi (wireless module)") {
             Text(
-                "Join the meter's access point, or the same network, and connect to its SCPI port 5025.",
+                "Join the meter's access point, or the same network, and connect to its SCPI port 5025. A PC running the firmware emulator works the same way (address:port).",
                 color = Palette.textDim,
                 fontSize = 13.sp,
             )

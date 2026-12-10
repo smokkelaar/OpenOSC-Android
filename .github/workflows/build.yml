@@ -47,7 +47,10 @@ jobs:
           cmake --build dsp/build-host
           ctest --test-dir dsp/build-host --output-on-failure
 
-      - name: Core tests (protocol, scope engine, demo instrument, JNI)
+      - name: Firmware emulator (the OpenOSC firmware's SCPI engine on the host)
+        run: echo "OPENOSC_EMULATOR=$(tools/firmware-emulator/build.sh build/firmware-emulator)" >> "$GITHUB_ENV"
+
+      - name: Core tests (protocol, scope engine, demo instrument, JNI, firmware emulator)
         run: ./gradlew -p core test --no-daemon
 
       - name: Version

@@ -164,6 +164,15 @@ class DemoInstrument(
     // CH1 on the shunt of a coil pulse tester (DEMO:COIL GOOD|SAT|OFF).
     private var coil = "OFF"
 
+    // CH1 on the switch node of a 12 → 5 V buck at 500 kHz (DEMO:SMPS GOOD|DCM|SKIP|LOOP|OFF).
+    private var smps = "OFF"
+
+    // CH1 on a throttle position sensor swept by hand (DEMO:POT GOOD|WORN|OFF).
+    private var pot = "OFF"
+
+    // CH2 on the output of an amplifier fed with CH1's sine (DEMO:AMP GOOD|XOVER|CLIP|DC|OFF).
+    private var amp = "OFF"
+
     // CH1 and CH2 on a brushless motor's phases A and B against C (DEMO:MOTOR GOOD|SHORT|OFF).
     private var motor = "OFF"
 
@@ -186,6 +195,9 @@ class DemoInstrument(
             "WHEEL" -> org.openosc.core.analysis.SpeedCheck.wheelSignal(t, 850.0, 60, 2, 3.0)
             "INJECTOR" -> org.openosc.core.analysis.CarSensors.injectorSignal(t)
             "INJWEAK" -> org.openosc.core.analysis.CarSensors.injectorSignal(t, weak = true)
+            "IGNITION" -> org.openosc.core.analysis.Ignition.demoPrimary(t)
+            "IGNWEAK" -> org.openosc.core.analysis.Ignition.demoPrimary(t, weak = true)
+            "CAMCRANK", "CAMJUMP" -> org.openosc.core.analysis.CamCrank.demoCrank(t)
             "LAMBDA" -> org.openosc.core.analysis.CarSensors.lambdaSignal(t)
             "LAZY" -> org.openosc.core.analysis.CarSensors.lambdaSignal(t, lazy = true)
             // 0.27 is the healthy bridge's ripple in these units: scale it to 0.15 V.
@@ -319,11 +331,21 @@ class DemoInstrument(
 
     private fun yinc(ch: Int) = chScale[ch - 1] * 3.0 / 80.0
 
+    /** CH1's own signal: a 1 V sine with 5 % of the third harmonic. */
+    private fun sine1(t: Double, phase: Double): Double {
+        val w = 2 * PI * signalFrequency1
+        return 1.0 * sin(w * t + phase) + 0.05 * sin(3 * w * t + 3 * phase)
+    }
+
     private fun signal(ch: Int, t: Double, phase: Double): Double = when (ch) {
         1 -> if (battery) {
             org.openosc.core.analysis.BatteryIr.demoCell(t + clock() / 1e9) + 0.02 * random.nextGaussian()
         } else if (coil != "OFF") {
             org.openosc.core.analysis.CoilSaturation.demoShunt(coil, t) + 0.003 * random.nextGaussian()
+        } else if (pot != "OFF") {
+            org.openosc.core.analysis.PotSweep.demoPot(pot, t + clock() / 1e9) + 0.01 * random.nextGaussian()
+        } else if (smps != "OFF") {
+            org.openosc.core.analysis.SwitchNode.demoNode(smps, t) + 0.03 * random.nextGaussian()
         } else if (motor != "OFF") {
             org.openosc.core.analysis.MotorCheck.demoLine(motor, 1, t) + 0.02 * random.nextGaussian()
         } else if (mains != "OFF") {
@@ -336,14 +358,17 @@ class DemoInstrument(
             org.openosc.core.analysis.I2cBus.clockSignal(t, 100e3, i2cPullUp) + 0.01 * random.nextGaussian()
         } else if (light != "OFF") {
             org.openosc.core.analysis.LightFlicker.lamp(light, t + phase / (2 * PI * 1000.0)) + 0.003 * random.nextGaussian()
-        } else if (car != "OFF") carLevel(if (car == "CRANK" || car.startsWith("INJ")) t else t + phase / (2 * PI * 1000.0)) else {
-            val w = 2 * PI * signalFrequency1
-            1.0 * sin(w * t + phase) + 0.05 * sin(3 * w * t + 3 * phase) + 0.01 * random.nextGaussian()
+        } else if (car != "OFF") carLevel(if (car == "CRANK" || car.startsWith("INJ") || car.startsWith("IGN") || car.startsWith("CAM")) t else t + phase / (2 * PI * 1000.0)) else {
+            sine1(t, phase) + 0.01 * random.nextGaussian()
         }
         else -> if (motor != "OFF") {
             org.openosc.core.analysis.MotorCheck.demoLine(motor, 2, t) + 0.02 * random.nextGaussian()
         } else if (rails != "OFF") {
             org.openosc.core.analysis.PowerUp.demoRail(rails, 2, t) + 0.01 * random.nextGaussian()
+        } else if (amp != "OFF") {
+            org.openosc.core.analysis.AmpDistortion.demoOut(amp, sine1(t - 20e-6, phase)) + 0.02 * random.nextGaussian()
+        } else if (car == "CAMCRANK" || car == "CAMJUMP") {
+            org.openosc.core.analysis.CamCrank.demoCam(t, if (car == "CAMJUMP") 12.0 else 0.0) + 0.02 * random.nextGaussian()
         } else if (busBits.isNotEmpty()) busLevel(t, phase) else {
             val period = 1.0 / signalFrequency2
             var x = ((t + phase / (2 * PI) * period) / period) % 1.0
@@ -574,7 +599,8 @@ class DemoInstrument(
             val ac = chAc[c]
             FloatArray(n) { i ->
                 val t = t0 + i * dt + jitter
-                var v = signal(ch, t, phase[c])
+                // The amplifier's output follows its input on CH1, so it shares CH1's phase.
+                var v = signal(ch, t, if (ch == 2 && amp != "OFF") phase[0] else phase[c])
                 if (ac && ch == 2) v -= 3.3 * 0.3
                 v.toFloat()
             }
@@ -933,12 +959,15 @@ class DemoInstrument(
             "DEMO:I2C" -> if (query) reply(num(i2cPullUp)) else i2cPullUp = arg.trim().toDoubleOrNull()?.coerceIn(100.0, 1e6) ?: 0.0
             "DEMO:BATTERY" -> if (query) reply(if (battery) "ON" else "OFF") else battery = arg.trim().uppercase() == "ON"
             "DEMO:COIL" -> if (query) reply(coil) else coil = arg.trim().uppercase().takeIf { it in listOf("GOOD", "SAT") } ?: "OFF"
+            "DEMO:AMP" -> if (query) reply(amp) else amp = arg.trim().uppercase().takeIf { it in listOf("GOOD", "XOVER", "CLIP", "DC") } ?: "OFF"
+            "DEMO:POT" -> if (query) reply(pot) else pot = arg.trim().uppercase().takeIf { it in listOf("GOOD", "WORN") } ?: "OFF"
+            "DEMO:SMPS" -> if (query) reply(smps) else smps = arg.trim().uppercase().takeIf { it in listOf("GOOD", "DCM", "SKIP", "LOOP") } ?: "OFF"
             "DEMO:MOTOR" -> if (query) reply(motor) else motor = arg.trim().uppercase().takeIf { it in listOf("GOOD", "SHORT") } ?: "OFF"
             "DEMO:MAINS" -> if (query) reply(mains) else mains = arg.trim().uppercase().takeIf { it in listOf("CLEAN", "FLAT", "BAD") } ?: "OFF"
             "DEMO:CLOCK" -> if (query) reply(demoClock) else demoClock = arg.trim().uppercase().takeIf { it in listOf("SSC", "PJ", "CLEAN") } ?: "OFF"
             "DEMO:RAILS" -> if (query) reply(rails) else rails = arg.trim().uppercase().takeIf { it in listOf("GOOD", "DIP", "OVER") } ?: "OFF"
             "DEMO:LIGHT" -> if (query) reply(light) else light = arg.trim().uppercase().takeIf { it in listOf("STEADY", "CHEAP", "PWM") } ?: "OFF"
-            "DEMO:CAR" -> if (query) reply(car) else car = arg.trim().uppercase().takeIf { it in listOf("REST", "RUN", "DIODE", "CRANK", "WHEEL", "INJECTOR", "INJWEAK", "LAMBDA", "LAZY") } ?: "OFF"
+            "DEMO:CAR" -> if (query) reply(car) else car = arg.trim().uppercase().takeIf { it in listOf("REST", "RUN", "DIODE", "CRANK", "WHEEL", "INJECTOR", "INJWEAK", "IGNITION", "IGNWEAK", "CAMCRANK", "CAMJUMP", "LAMBDA", "LAZY") } ?: "OFF"
             "DEMO:GLITCH" -> if (query) reply(glitchFrames.toString()) else glitchFrames = arg.trim().toIntOrNull()?.coerceIn(0, 100) ?: 1
             "DEMO:PART" -> if (query) reply(demoPart ?: "OFF") else {
                 val parts = arg.split(',').map { it.trim().uppercase() }

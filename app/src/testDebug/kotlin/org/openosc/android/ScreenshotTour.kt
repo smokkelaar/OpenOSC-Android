@@ -271,7 +271,54 @@ class ScreenshotTour {
         waitFor(25000, "the battery reading") { compose.onAllNodesWithText("Ohmic (load on)").fetchSemanticsNodes().isNotEmpty() }
         settle(1500)
         shot("10k-scope-battery")
+        // A buck converter whose control loop oscillates.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Switch-mode converter").performScrollTo().performClick()
+        compose.onNodeWithText("Loop oscillates").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("12/5")
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the switch-mode verdict") { compose.onAllNodesWithText("Control loop").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10l-scope-switcher")
+        // The primary of an ignition coil: dwell, spike, spark line and the coil's ringing.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Ignition coil (primary)").performScrollTo().performClick()
+        compose.onNodeWithText("Good coil").performScrollTo().performClick()
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the ignition verdict") { compose.onAllNodesWithText("Coil oscillations").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10m-scope-ignition")
+        // Cam and crank: the demo engine's belt has jumped two teeth.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Cam and crank timing").performScrollTo().performClick()
+        compose.onNodeWithText("Belt jumped two teeth").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("40")
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the cam timing verdict") { compose.onAllNodesWithText("Against known-good").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10n-scope-camcrank")
+        // A throttle sensor with a worn spot, swept while the scope rolls.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Potentiometer or position sensor").performScrollTo().performClick()
+        compose.onNodeWithText("Worn track").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("5")
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(25000, "the pot's dropout") { compose.onAllNodesWithText("Dropout at", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10o-scope-pot")
+        // An amplifier whose output stage is under-biased.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Audio amplifier distortion").performScrollTo().performClick()
+        compose.onNodeWithText("Bias too low").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("6")
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the amplifier verdict") { compose.onAllNodesWithText("Added by the amplifier").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10p-scope-amplifier")
         compose.onNodeWithText("Close").performClick()
+        // Let the panel go first: closing it turns the demo's check signals off, and that must
+        // reach the instrument before the search's capture below.
+        settle(500)
         // Search: one capture with a glitch on the 1 kHz sine; pulses above 1.5 V find it.
         val en = vm.engine.value!!
         // The checks leave CH1 at their own scale: back to the 1 V sine at 1 V/div, centred.
@@ -298,6 +345,8 @@ class ScreenshotTour {
         settle(1500)
         shot("10e-scope-search")
         compose.onNodeWithText("Close").performClick()
+        // The glitch frames the search did not use would land in the jitter step's record.
+        en.command("DEMO:GLITCH 0")
         // Jitter: the demo's spread-spectrum clock, one capture.
         compose.onNodeWithText("Jitter").performScrollTo().performClick()
         compose.onNodeWithText("Spread-spectrum").performScrollTo().performClick()

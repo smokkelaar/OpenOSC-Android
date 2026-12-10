@@ -134,6 +134,8 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
     private var lastOverviewMs = 0L
     private var lastMeasMs = 0L
     private var lastSeq = -1L
+    private var deepFetchedSeq = -1L // ACQ:FRAM? when the stopped record was fetched (-1: not known).
+    private var lastSeqCheckMs = 0L
     private var deepFetched = false
     private var nanStreak = 0
     private var rolling = false
@@ -494,11 +496,19 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
 
             if (stopped) {
                 if (!deepFetched) {
-                    deepFetch()
-                    deepFetched = true
+                    // No record yet (STOP before anything was captured, a mode change): ask again.
+                    deepFetched = deepFetch()
+                    if (!deepFetched) delay(300)
                     windowDirty = true
                 } else {
                     delay(120)
+                    // A newer record while stopped: a single capture over between two status polls,
+                    // or SINGLE pressed on the meter itself. The frame sequence tells.
+                    if (deepFetchedSeq >= 0 && now() - lastSeqCheckMs > 400) {
+                        lastSeqCheckMs = now()
+                        val seq = session.query("ACQ:FRAM?")?.toDoubleOrNull()?.toLong()
+                        if (seq != null && seq > 0 && seq != deepFetchedSeq) deepFetched = false
+                    }
                 }
                 continue
             }
@@ -590,18 +600,21 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
     }
 
     /** Stopped: the whole record, raw when it fits, for local zoom and pan. */
-    private suspend fun deepFetch() {
-        val rec = readRecord() ?: return
+    private suspend fun deepFetch(): Boolean {
+        // The sequence first: a record that lands meanwhile is fetched once more, never missed.
+        deepFetchedSeq = session.query("ACQ:FRAM?")?.toDoubleOrNull()?.toLong() ?: -1L
+        val rec = readRecord() ?: return false
         val enabled = _settings.value?.channels?.count { it.enabled } ?: 2
         val budget = deepFetchBudget / max(1, enabled)
         val points = if (rec.count <= budget) 0 else budget
         session.commands(listOf("WAV:STAR 1", "WAV:STOP ${rec.count}", "WAV:POIN $points"))
         val expected = (if (points == 0) rec.count else points * 2).toLong() * enabled
-        val data = session.queryBlock("WAV:FRAM?", frameTimeoutMs(expected)) ?: return
-        val f = Parsers.parseFrameBlock(data, FrameKind.RECORD) ?: return
+        val data = session.queryBlock("WAV:FRAM?", frameTimeoutMs(expected)) ?: return false
+        val f = Parsers.parseFrameBlock(data, FrameKind.RECORD) ?: return false
         _record.value = f
         _frame.value = f
         session.note(". record fetched: ${rec.count} samples, ${data.size} bytes")
+        return true
     }
 
     private suspend fun fetchFirmwareMeasurements() {

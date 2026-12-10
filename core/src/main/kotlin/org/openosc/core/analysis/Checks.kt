@@ -30,7 +30,11 @@ data class CheckSetup(
     val normal: Boolean = false,
     /** CH2 too, with the same scale and offset (two supply rails). */
     val both: Boolean = false,
+    /** CH2 with its own coupling, scale and offset (a second, different signal). */
+    val ch2: Ch2Setup? = null,
 )
+
+data class Ch2Setup(val ac: Boolean, val voltsPerDiv: Double, val offset: Double)
 
 /** How the checks are listed, so a job is found at a glance. */
 enum class CheckGroup(val label: String) {
@@ -49,6 +53,11 @@ enum class CheckKind(val title: String, val hint: String, val group: CheckGroup 
         "I²C pull-ups and edges",
         "CH1 on SCL (or SDA) while the bus talks. Pick the supply. Checks the rise time against each bus mode and the low level; enter the pull-up to get the bus capacitance and the pull-up range that works.",
     ),
+    AMP(
+        "Audio amplifier distortion",
+        "The generator's sine (1 kHz) into the amplifier: CH1 on its input, CH2 on its output across a dummy load or the speaker, grounds on the amplifier's ground (for a bridged output, use the minus side, never ground). Enter the output's peak voltage, e.g. 6, so it stays on the screen. Compares the output with the input and names crossover distortion, clipping or slew limiting, and checks the DC on the output.",
+        group = CheckGroup.PARTS,
+    ),
     BOUNCE("Switch or relay bounce", "CH1 on the contact with a pull-up. Arms a single capture on the falling edge; press the button."),
     CHARGING(
         "Car battery and alternator",
@@ -63,6 +72,16 @@ enum class CheckKind(val title: String, val hint: String, val group: CheckGroup 
     INJECTOR(
         "Fuel injector",
         "CH1 on the injector's control wire (the one the ECU switches to ground), with the 10× probe: the switch-off spike reaches 60–80 V. Engine idling or cranking.",
+        group = CheckGroup.CAR,
+    ),
+    IGNITION(
+        "Ignition coil (primary)",
+        "CH1 on the coil's negative terminal (the wire the ECU or igniter switches to ground) with the 10× probe set to 10×: the firing spike reaches 200–400 V. Engine running or cranking. A coil-on-plug with a built-in igniter (a 5 V trigger wire) has no primary to probe.",
+        group = CheckGroup.CAR,
+    ),
+    CAMCRANK(
+        "Cam and crank timing",
+        "CH1 on the crankshaft sensor (a trigger wheel with a gap, such as 60−2), CH2 on the camshaft sensor's signal wire, engine idling or cranking. Every cam edge gets its angle in crank degrees after the gap; enter the known-good angle for the engine to find a belt or chain that has jumped or stretched.",
         group = CheckGroup.CAR,
     ),
     LAMBDA(
@@ -105,10 +124,20 @@ enum class CheckKind(val title: String, val hint: String, val group: CheckGroup 
         "CH1 on the battery's own terminals (not on the load's wires). With the scope rolling, connect a known load resistor for a second or two, then disconnect it. Enter the resistor and the battery's voltage, e.g. 2.2/3.7.",
         group = CheckGroup.POWER,
     ),
+    SWITCHER(
+        "Switch-mode converter",
+        "CH1 on the switch node of a buck or boost converter (where the switch, the diode and the inductor meet), the ground on the converter's ground with the probe's spring, not the long lead. Enter the input and output voltage, e.g. 12/5. Shows the switching frequency and duty, continuous or discontinuous current, skipped pulses and a control loop that oscillates.",
+        group = CheckGroup.POWER,
+    ),
     POWERUP(
         "Power-up of supply rails",
         "CH1 on the first rail and CH2 on a second one (optional), both grounds on the board's ground, then switch the board on: the capture starts as CH1 rises. Enter the rail voltages, e.g. 3.3/1.8, to check the levels too.",
         group = CheckGroup.POWER,
+    ),
+    POT(
+        "Potentiometer or position sensor",
+        "CH1 on the wiper (a throttle or pedal sensor's signal wire, a volume pot's middle pin) with the pot on its supply. With the scope rolling, turn it slowly from one end to the other and back a few times. Enter the supply, e.g. 5. Finds the spots where a worn track loses the wiper.",
+        group = CheckGroup.PARTS,
     ),
     STEP(
         "RC step response",
@@ -152,6 +181,25 @@ object Checks {
         CheckKind.CABLE -> CheckSetup(ac = false, voltsPerDiv = 0.5, secondsPerDiv = 200e-9, triggerLevel = 0.8, triggerPositionPercent = 10.0)
         // −10 to 70 V on screen, one pulse with its spike and the needle's bump; only triggered frames.
         CheckKind.INJECTOR -> CheckSetup(ac = false, voltsPerDiv = 10.0, secondsPerDiv = 1e-3, triggerLevel = 7.0, triggerRising = false, triggerPositionPercent = 20.0, offset = -30.0, normal = true)
+        // 0–350 V on screen (0 V three divisions down), 5 ms of dwell before the spike and 5 ms of
+        // spark and ringing after it; only triggered frames.
+        CheckKind.IGNITION -> CheckSetup(ac = false, voltsPerDiv = 50.0, secondsPerDiv = 1e-3, triggerLevel = 100.0, offset = -150.0, normal = true)
+        // 200 ms on screen: one and a half cam turns at idle. CH1 inductive (±8 V), CH2 a Hall
+        // sensor from 0 V three divisions down to 14 V.
+        CheckKind.CAMCRANK -> CheckSetup(
+            ac = true, voltsPerDiv = 2.0, secondsPerDiv = 20e-3, triggerLevel = 0.0,
+            ch2 = Ch2Setup(ac = false, voltsPerDiv = 2.0, offset = -6.0),
+        )
+        // 0 V three divisions down to above the supply; five seconds on screen, rolling.
+        CheckKind.POT -> {
+            val vdiv = ceil125((nominal ?: 5.0) * 1.1 / 7)
+            CheckSetup(ac = false, voltsPerDiv = vdiv, secondsPerDiv = 0.5, triggerLevel = (nominal ?: 5.0) / 2, offset = -3 * vdiv)
+        }
+        // Five cycles of 1 kHz; the input at 0.5 V/div, the output DC coupled with its peak within 3.6 divisions.
+        CheckKind.AMP -> CheckSetup(
+            ac = true, voltsPerDiv = 0.5, secondsPerDiv = 0.5e-3, triggerLevel = 0.0,
+            ch2 = Ch2Setup(ac = false, voltsPerDiv = ceil125((nominal ?: 10.0) / 3.6), offset = 0.0),
+        )
         // 0–1.6 V and ten seconds on screen (rolling).
         CheckKind.LAMBDA -> CheckSetup(ac = false, voltsPerDiv = 0.2, secondsPerDiv = 1.0, triggerLevel = 0.45, offset = -0.8)
         // A few revolutions of a wheel at idle on screen.
@@ -180,6 +228,13 @@ object Checks {
         CheckKind.BATTERY -> {
             val vdiv = ceil125((nominal ?: 4.2) * 1.05 / 8)
             CheckSetup(ac = false, voltsPerDiv = vdiv, secondsPerDiv = 0.5, triggerLevel = (nominal ?: 4.2) * 0.5, offset = -4 * vdiv)
+        }
+        // 0 V three divisions down, the input within the seven above; 200 µs on screen: a hundred
+        // periods of 500 kHz, and a few of a control loop that oscillates at 10 kHz or more.
+        CheckKind.SWITCHER -> {
+            val vin = nominal ?: 12.0
+            val vdiv = ceil125(vin * 1.1 / 7)
+            CheckSetup(ac = false, voltsPerDiv = vdiv, secondsPerDiv = 20e-6, triggerLevel = vin / 2, offset = -3 * vdiv)
         }
         // 0 V three divisions down and room for the highest rail with 30 % overshoot; 10 ms on screen.
         CheckKind.POWERUP -> {

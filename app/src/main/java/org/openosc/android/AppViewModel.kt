@@ -445,7 +445,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val h = host.trim()
         prefs.edit().putString("host", h).apply()
         lastHost.value = h
-        connect("Wi-Fi $h") { TcpTransport.connect(h) }
+        // "host:port" reaches another port, such as the firmware emulator on a PC.
+        val address = org.openosc.core.scpi.HostPort.parse(h, TcpTransport.DEFAULT_PORT) ?: org.openosc.core.scpi.HostPort(h, TcpTransport.DEFAULT_PORT)
+        connect("Wi-Fi $h") { TcpTransport.connect(address.host, address.port) }
     }
 
     fun connectUsb() {
