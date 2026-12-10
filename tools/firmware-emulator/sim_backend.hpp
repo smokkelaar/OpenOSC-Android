@@ -11,7 +11,9 @@
 #include "openosc/acquisition/sample_plan.hpp"
 #include "openosc/measurement/dmm/function.hpp"
 #include "openosc/measurement/dmm/ranges.hpp"
+#include "openosc/settings/preferences.hpp"
 #include <cstdint>
+#include <cstdio>
 #include <random>
 #include <string>
 #include <vector>
@@ -45,6 +47,7 @@ struct Options {
     double frameOverheadPerPointUs = 0.5;
     uint32_t meterPacketMs = 333;    // The DMM controller's packet period (about 3 readings/s).
     bool trace = false;
+    std::string storage;             // Host directory standing in for the meter's /openosc (MMEMory).
 };
 
 class SimBackend final : public scpi::Backend {
@@ -57,6 +60,7 @@ public:
     Signal &input(unsigned channel) { return inputs_[channel & 1]; }
     MeterInputs &meterInputs() { return meterInputs_; }
     void restart();                            // A power cycle: every setting back to its default.
+    bool seedStorage();                        // A few example files in Options::storage's folders.
     std::string status() const;
 
     // scpi::Backend
@@ -105,6 +109,23 @@ public:
     scpi::InstrumentFeatures instrumentFeatures() const override;
     const char *serial() const override { return "EMU0000000000000000000001"; }
     const char *version() const override;
+    // SYSTem:SET: the Settings pages by their settings.json paths, through the firmware's own
+    // SettingPaths over the emulator's Preferences (kept across RESTART, as the flash keeps them).
+    int16_t settingRead(const char *path, char *out, size_t size) override;
+    int16_t settingWrite(const char *path, const char *value, bool &capture) override;
+    int16_t settingKeys(const char *path, uint32_t start, char *out, size_t size, uint32_t &count, uint32_t &total) override;
+    dmm::TemperatureSettings meterTemperature() const override { return prefs_.meter.temperature; }
+    bool meterTemperature(dmm::TemperatureSettings settings) override;
+    // MMEMory: the files of a host directory (Options::storage) as the meter's /openosc tree.
+    int fileList(const char *folder, uint32_t start, char *out, size_t size, uint32_t &count, uint32_t &total) override;
+    int fileOpen(const char *path, uint32_t &bytes) override;
+    size_t fileRead(uint32_t at, uint8_t *out, size_t size) override;
+    void fileClose() override;
+    int fileDelete(const char *path) override;
+    // DISP:DATA?: a drawn scope screen as the firmware's BMP (320 x 240, RGB565).
+    uint32_t screenCapture() override;
+    size_t screenRead(uint32_t ticket, uint32_t at, uint8_t *out, size_t size) override;
+    void screenEnd(uint32_t ticket) override { if (ticket == screenTicket_) screenTicket_ = 0; }
 
 private:
     struct Record {
@@ -180,5 +201,13 @@ private:
     // Generator
     generator::Snapshot generator_;
     uint32_t generatorSettleMs_ = 0;
+
+    // Settings, files and the screen
+    Preferences prefs_{};
+    std::string hostPath(const char *path) const;
+    std::FILE *file_ = nullptr;
+    std::vector<uint16_t> screen_;
+    uint32_t screenTicket_ = 0, nextTicket_ = 1;
+    void drawScreen();
 };
 } // namespace emu

@@ -64,7 +64,8 @@ class MeterControl(private val session: ScpiSession, private val scope: Coroutin
                     val overload = v != null && v >= 1e9
                     _reading.value = MeterReading(fn, if (overload) null else v, overload)
                     if (v != null && !overload) _history.value = (_history.value + v).takeLast(600)
-                    _error.value = if (raw == null) "No reading" else null
+                    // A refused operation's message stays until the next operation.
+                    if (raw == null) _error.value = NO_READING else if (_error.value == NO_READING) _error.value = null
                     delay(intervalMs)
                 }
             } catch (e: CancellationException) {
@@ -81,6 +82,12 @@ class MeterControl(private val session: ScpiSession, private val scope: Coroutin
     }
 
     fun select(fn: MeterFunction) {
+        if (fn == MeterFunction.TEMP) {
+            // The firmware selects every function but temperature by remote (FunctionSelector
+            // refuses it with -221): the thermocouple position is set at the meter.
+            _error.value = "Set temperature with the meter's own function key; the app follows it."
+            return
+        }
         _history.value = emptyList()
         operation(fn.configure)
     }
@@ -105,6 +112,10 @@ class MeterControl(private val session: ScpiSession, private val scope: Coroutin
     fun autoRange() = operation("DMM:AUTO")
 
     fun range(index: Int) = operation("DMM:RANG $index")
+
+    private companion object {
+        const val NO_READING = "No reading"
+    }
 
     /** A function or range change holds the link until the meter settled (up to 8 s). */
     private fun operation(cmd: String) {

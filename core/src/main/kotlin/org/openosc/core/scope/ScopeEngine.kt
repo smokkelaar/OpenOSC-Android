@@ -200,7 +200,11 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
 
     fun autoSetup() = send("AUT")
 
-    fun forceTrigger() = send("TFOR", affectsWindow = false)
+    /** Forces a trigger while armed; a stopped (held) record has nothing to force, as on the meter. */
+    fun forceTrigger() {
+        if (_status.value?.stopped == true) return
+        send("TFOR", affectsWindow = false)
+    }
 
     fun setTimeScale(seconds: Double) {
         val v = Ladders.nearest(seconds).coerceIn(Ladders.TIME_MIN, Ladders.TIME_MAX)
@@ -226,16 +230,19 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
         send("CHAN$ch:DISP ${if (on) "ON" else "OFF"}")
     }
 
+    /** Sets the V/div to the meter's range nearest [voltsPerDiv] (its table times the probe). */
     fun setChannelScale(ch: Int, voltsPerDiv: Double) {
-        val v = Ladders.nearest(voltsPerDiv).coerceIn(Ladders.VOLT_MIN, Ladders.VOLT_MAX)
+        val v = Ladders.nearestVolts(voltsPerDiv, probeOf(ch))
         optimisticChannel(ch) { it.copy(scale = v) }
         send("CHAN$ch:SCAL ${Units.scpi(v)}", affectsWindow = false)
     }
 
     fun stepChannelScale(ch: Int, dir: Int) {
         val cur = _settings.value?.channel(ch)?.scale ?: return
-        setChannelScale(ch, Ladders.step(cur, dir, Ladders.VOLT_MIN, Ladders.VOLT_MAX))
+        setChannelScale(ch, Ladders.stepVolts(cur, dir, probeOf(ch)))
     }
+
+    private fun probeOf(ch: Int): Double = _settings.value?.channel(ch)?.probe?.takeIf { it > 0 } ?: 1.0
 
     fun setChannelOffset(ch: Int, volts: Double) {
         val scale = _settings.value?.channel(ch)?.scale ?: 1.0

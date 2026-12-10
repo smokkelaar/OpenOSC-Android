@@ -14,10 +14,14 @@ analog world and the hardware drivers are simulated:
 | Scope | The firmware's `SamplePlan` (100 MSa/s a channel at the remote's 200 MHz profile, the record budget, the Auto wait), its nominal calibration (8-bit codes, `zero = (80 - position) / 0.75`), a free-running sample clock with the trigger placed on the first sample after the crossing, Noise reject, AC coupling, clipping at the ADC's limits, ADC noise, Auto/Normal/Single, Roll at ≥ 200 ms/div, `TFOR`, AutoSetup (about 1.5 s), frame leases as `InstrumentBackend` keeps them (a held record is served even from before the last arm, a running one only after it). |
 | DMM | The controller's 18-byte packets about 3 times a second, built from the simulated inputs and decoded by the firmware's own `dmm::Decoder`. Auto range on the ZT703S's range table, OL, HOLD, REL, AC frequency. Function changes take 1.5 to 3.3 s, range changes 0.4 to 6 s (a press a step), AUTO on 2.25 s: the engine blocks the session meanwhile, as on the meter. |
 | Generator | Settings checked and planned by the firmware's `OutputPlan`; `GEN` routes the output to an input. |
+| Settings | `SYST:SET`, `SYST:SET?` and `SYST:SET:KEYS?` through the firmware's own `SettingPaths` and settings.json parser, over default preferences that survive `RESTART` as the flash keeps them. The run mode is refused while remote, as on the meter. The thermocouple settings (`SYST:DMM:TEMP:...`) live there too. |
+| Files | `MMEM:CAT?`, `MMEM:DATA?` and `MMEM:DEL` on a host folder standing in for the meter's `/openosc` (`--storage`): the five data folders, `.TMP` files hidden, pages as the firmware fills them. |
+| Screen | `DISP:DATA?` returns the firmware's 320 × 240 RGB565 BMP of a drawn scope screen (grid, both traces of the newest record, a green or red run bar; no text). |
 | Link | One host at a time, about 900 kB/s of replies (USB full speed CDC), one 512-byte transfer a pass. `SYST:MODE` to another profile drops the link and the device comes back 1.5 s later as the other profile (USB re-enumeration). `SYST:PAR ON` keeps the profile. |
 
-Not emulated: the hardware faults themselves (the USB restart on the Meter screen), Bode,
-the decoder, files, screenshots, calibration, interleave, the ZT706S.
+Not emulated: the hardware faults themselves (the USB restart on the Meter screen), Bode and the
+other menus (`BODE:CONT`, `DISP:CONT`: -113), the decoder, calibration, interleave, the ZT706S.
+Like the meter, the emulator refuses to select temperature by remote (`DMM:CONF:TEMP` gives -221).
 
 ## Build
 
@@ -45,6 +49,7 @@ build/firmware-emulator/out/openosc-emulator --trace
 | `--reenumerate-ms N` | 1500 | how long the device is gone after a profile change or `DROP` |
 | `--drop-after-ms N` | | drop the link N ms after every connect |
 | `--ch1 SPEC`, `--ch2 SPEC` | `SINE 1000 1 0`, `PULSE 1000 3.3 0` | input signals |
+| `--storage DIR\|none` | a new temporary folder with example files | the meter's files; `none`: no volume (-250) |
 | `--trace` | | log commands, short replies and frames |
 
 ### From the app
@@ -69,9 +74,12 @@ Connect with `nc localhost 5026` (one command a line):
 ## Tests
 
 `core/src/test/kotlin/org/openosc/core/FirmwareEmulatorTest.kt` runs the app's `ScopeEngine`,
-`MeterControl` and `ScpiSession` against the emulator: streaming, stop and the full record, the
-Meter screen's DMM operations while the scope streams, a dropped link and USB re-enumeration. CI
-builds the emulator and runs them; locally:
+`MeterControl`, `GeneratorControl`, `FileStore`, `SettingsBackup` and `ScpiSession` against the
+emulator: streaming, stop and the full record, a single capture taken while stopped, the Meter
+screen's DMM operations while the scope streams, every scope control as the app sends it (the
+firmware must refuse none), the generator's presets and refusals, the meter's files, the
+screenshot and a settings backup, a dropped link and USB re-enumeration. CI builds the emulator
+and runs them; locally:
 
 ```sh
 OPENOSC_EMULATOR=$(tools/firmware-emulator/build.sh) ./gradlew -p core test --tests '*FirmwareEmulatorTest'

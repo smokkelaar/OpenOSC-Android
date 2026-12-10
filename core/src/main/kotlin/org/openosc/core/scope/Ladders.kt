@@ -5,7 +5,7 @@ import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.pow
 
-/** 1-2-5 step ladders for the time base and the vertical scale. */
+/** The time base's 1-2-5 ladder and the meter's vertical ranges. */
 object Ladders {
     private val mantissas = doubleArrayOf(1.0, 2.0, 5.0)
 
@@ -52,10 +52,45 @@ object Ladders {
 
     private fun clean(v: Double): Double = String.format(java.util.Locale.ROOT, "%.3g", v).toDouble()
 
+    /**
+     * The meter's vertical ranges at a ×1 probe, in millivolts per division: the firmware's
+     * VoltageRanges table. CHANn:SCAL takes only these (times the probe factor) and refuses
+     * any other value with -222, so the app steps through exactly these.
+     */
+    val VOLT_RANGES_MV = intArrayOf(20, 40, 50, 100, 200, 500, 1000, 2000, 2500, 5000, 10000)
+
+    /** The V/div steps the meter offers with a probe of [probe] (×1, ×10, ×100). */
+    fun voltRanges(probe: Double = 1.0): DoubleArray {
+        val p = if (probe > 0) probe else 1.0
+        return DoubleArray(VOLT_RANGES_MV.size) { clean(VOLT_RANGES_MV[it] / 1000.0 * p) }
+    }
+
+    /** The meter's V/div step nearest to [value] (on a log scale) with a probe of [probe]. */
+    fun nearestVolts(value: Double, probe: Double = 1.0): Double {
+        val r = voltRanges(probe)
+        if (!(value > 0.0)) return r[0]
+        return r.minByOrNull { abs(log10(it) - log10(value)) }!!
+    }
+
+    /** The meter's V/div [dir] steps up or down from [value], held at the ends of the table. */
+    fun stepVolts(value: Double, dir: Int, probe: Double = 1.0): Double {
+        val r = voltRanges(probe)
+        val near = nearestVolts(value, probe)
+        val i = r.indexOfFirst { it == near }
+        return r[(i + dir).coerceIn(0, r.size - 1)]
+    }
+
+    /** The smallest V/div step of at least [value], or the largest one. */
+    fun voltsAtLeast(value: Double, probe: Double = 1.0): Double {
+        val r = voltRanges(probe)
+        return r.firstOrNull { it >= value * 0.999 } ?: r.last()
+    }
+
     const val TIME_MIN = 10e-9
     const val TIME_MAX = 20.0
-    const val VOLT_MIN = 5e-3
-    const val VOLT_MAX = 100.0
+    /** The ends of the vertical ranges at a ×1 probe (see [VOLT_RANGES_MV]). */
+    const val VOLT_MIN = 20e-3
+    const val VOLT_MAX = 10.0
 }
 
 /** Engineering formatting: 1.25 kHz, 500 µs, 20 mV. */

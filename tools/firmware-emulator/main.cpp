@@ -70,13 +70,15 @@ void usage() {
         "  --drop-after-ms N      drop the link N ms after each connect (link drop test)\n"
         "  --ch1 \"SPEC\" --ch2 \"SPEC\"  input signals, e.g. \"SINE 1000 1 0\" (see README)\n"
         "  --zt706s               not yet: the emulator is built as the ZT703S\n"
+        "  --storage DIR|none     the meter's files (MMEM): DIR stands in for /openosc (default: a new\n"
+        "                         temporary folder with example files; none: no volume)\n"
         "  --trace                log commands, replies and frames to stderr\n");
 }
 }
 
 int main(int argc, char **argv) {
     emu::Options options;
-    std::string bind = "0.0.0.0", ch1, ch2;
+    std::string bind = "0.0.0.0", ch1, ch2, storage;
     int port = 5025, controlPort = 5026;
     long bandwidth = 900000, reenumerateMs = 1500, dropAfterMs = 0;
     bool usbTransport = true;
@@ -93,6 +95,7 @@ int main(int argc, char **argv) {
         else if (a == "--ch1") ch1 = next();
         else if (a == "--ch2") ch2 = next();
         else if (a == "--trace") options.trace = true;
+        else if (a == "--storage") storage = next();
         else if (a == "--zt706s") { std::fprintf(stderr, "--zt706s: build with -DOPENOSC_BOARD=706\n"); return 2; }
         else { usage(); return a == "--help" || a == "-h" ? 0 : 2; }
     }
@@ -100,7 +103,16 @@ int main(int argc, char **argv) {
     std::signal(SIGINT, [](int) { stopping = 1; });
     std::signal(SIGTERM, [](int) { stopping = 1; });
 
+    bool seed = false;
+    if (storage.empty()) {
+        char folder[] = "/tmp/openosc-emulator-XXXXXX";
+        if (!::mkdtemp(folder)) { std::fprintf(stderr, "--storage: cannot make a temporary folder\n"); return 1; }
+        storage = folder;
+        seed = true;
+    }
+    if (storage != "none") options.storage = storage;
     emu::SimBackend backend(options);
+    if (seed && !backend.seedStorage()) { std::fprintf(stderr, "--storage: cannot write %s\n", storage.c_str()); return 1; }
     std::string error;
     if (!ch1.empty() && !emu::Signal::parse(ch1, backend.input(0), error)) { std::fprintf(stderr, "--ch1: %s\n", error.c_str()); return 2; }
     if (!ch2.empty() && !emu::Signal::parse(ch2, backend.input(1), error)) { std::fprintf(stderr, "--ch2: %s\n", error.c_str()); return 2; }
@@ -110,8 +122,8 @@ int main(int argc, char **argv) {
     if (listener < 0) { std::fprintf(stderr, "cannot listen on %s:%d: %s\n", bind.c_str(), port, std::strerror(errno)); return 1; }
     const int control = controlPort ? listenOn(bind.c_str(), controlPort) : -1;
     if (controlPort && control < 0) { std::fprintf(stderr, "cannot listen on %s:%d: %s\n", bind.c_str(), controlPort, std::strerror(errno)); return 1; }
-    std::fprintf(stderr, "openosc-emulator %s: SCPI on %s:%d%s, control on %d\n", backend.version(), bind.c_str(), port,
-                 usbTransport ? " (USB CDC semantics)" : " (wireless semantics)", controlPort);
+    std::fprintf(stderr, "openosc-emulator %s: SCPI on %s:%d%s, control on %d, files in %s\n", backend.version(), bind.c_str(), port,
+                 usbTransport ? " (USB CDC semantics)" : " (wireless semantics)", controlPort, storage.c_str());
 
     const auto start = Clock::now();
     const auto millis = [&] { return uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count()); };

@@ -47,7 +47,7 @@ class ScpiSession(private val transport: Transport) {
     suspend fun command(cmd: String, checkError: Boolean = false) {
         mutex.withLock {
             prepare()
-            send(listOf(cmd))
+            send(if (checkError) listOf("*CLS", cmd) else listOf(cmd))
             if (checkError) drainErrors(cmd)
         }
     }
@@ -57,7 +57,7 @@ class ScpiSession(private val transport: Transport) {
         if (cmds.isEmpty()) return
         mutex.withLock {
             prepare()
-            send(cmds)
+            send(if (checkError) listOf("*CLS") + cmds else cmds)
             if (checkError) drainErrors(cmds.last())
         }
     }
@@ -101,7 +101,7 @@ class ScpiSession(private val transport: Transport) {
      */
     suspend fun operation(cmd: String, timeoutMs: Long = 10_000): List<String> = mutex.withLock {
         prepare()
-        send(listOf(cmd, "*OPC?"))
+        send(listOf("*CLS", cmd, "*OPC?"))
         receive("*OPC?", timeoutMs)
         val out = mutableListOf<String>()
         repeat(8) {
@@ -119,7 +119,7 @@ class ScpiSession(private val transport: Transport) {
      */
     suspend fun commandBlock(header: String, payload: ByteArray, before: List<String> = emptyList()): List<String> = mutex.withLock {
         prepare()
-        if (before.isNotEmpty()) send(before)
+        send(listOf("*CLS") + before)
         val len = payload.size.toString()
         val head = "$header #${len.length}$len".toByteArray(Charsets.ISO_8859_1)
         val msg = ByteArray(head.size + payload.size + 1)
@@ -141,7 +141,7 @@ class ScpiSession(private val transport: Transport) {
     /** Sends a set-style command and returns the errors it queued (empty when it was accepted). */
     suspend fun commandResult(cmd: String): List<String> = mutex.withLock {
         prepare()
-        send(listOf(cmd))
+        send(listOf("*CLS", cmd))
         val out = mutableListOf<String>()
         repeat(8) {
             send(listOf("SYST:ERR?"))

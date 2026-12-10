@@ -62,7 +62,9 @@ fun GeneratorScreen(vm: AppViewModel) {
     LaunchedEffect(g) { g.refresh() }
 
     val model = info?.model ?: ""
-    val hasAmplitude = !model.contains("703")
+    val volts by g.hasAmplitude.collectAsState()
+    val hasAmplitude = volts ?: !model.contains("703")
+    val refused by g.message.collectAsState()
 
     Column(Modifier.fillMaxSize().background(Palette.background).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ScreenHeader("Signal generator", vm)
@@ -85,6 +87,8 @@ fun GeneratorScreen(vm: AppViewModel) {
                 Switch(checked = st.output, onCheckedChange = { g.setOutput(it) })
             }
         }
+
+        refused?.let { Text(it, color = Palette.warn, fontSize = 13.sp) }
 
         ChoiceRow("Waveform", GenShape.entries.filter { it != GenShape.ARB }, st.shape, { it.label }) { g.setShape(it) }
         if (st.shape == GenShape.ARB) Text("Playing the arbitrary waveform loaded below.", color = Palette.textDim, fontSize = 12.sp)
@@ -113,9 +117,7 @@ fun GeneratorScreen(vm: AppViewModel) {
             val amp = st.amplitude ?: 1.0
             Stepper("Amplitude", Units.format(amp, "V", 3), onMinus = { g.setAmplitude((amp - 0.1).coerceAtLeast(0.0)) }, onPlus = { g.setAmplitude(amp + 0.1) })
         } else {
-            var profile by remember { mutableStateOf("DED") }
-            ChoiceRow("Output level", listOf("DED", "LOW", "HIGH", "CUST"), profile, { mapOf("DED" to "Default", "LOW" to "Low", "HIGH" to "High", "CUST" to "Custom")[it] ?: it }) {
-                profile = it
+            ChoiceRow("Output level", listOf("DED", "LOW", "HIGH", "CUST"), st.level ?: "DED", { mapOf("DED" to "Default", "LOW" to "Low", "HIGH" to "High", "CUST" to "Custom")[it] ?: it }) {
                 g.setLevelProfile(it)
             }
             Text("The ZT703S sets its level with DAC presets (custom codes are set on the meter); read the result on the scope.", color = Palette.textDim, fontSize = 12.sp)
