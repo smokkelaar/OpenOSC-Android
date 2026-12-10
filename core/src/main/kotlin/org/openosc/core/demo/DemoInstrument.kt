@@ -322,7 +322,7 @@ class DemoInstrument(
         val part = demoPart
         if (part != null && genOn) return partAcquire(part, n, dt, t0)
         val wall = clock() / 1e9
-        val jitter = random.nextDouble(-0.3, 0.3) * dt
+        val jitter = random.nextDouble(-0.5, 0.5) * dt // the sample clock is not locked to the signal
         // Phase that puts the trigger source's crossing of the level at t = 0.
         val phase = DoubleArray(2)
         if (trigSource == 1) {

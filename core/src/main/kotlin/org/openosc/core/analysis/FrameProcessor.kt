@@ -7,6 +7,7 @@ import org.openosc.core.dsp.MathOperation
 import org.openosc.core.dsp.MeasurementSet
 import org.openosc.core.dsp.Spectrum
 import org.openosc.core.model.Frame
+import org.openosc.core.model.FrameKind
 import kotlin.math.abs
 
 /** Channel number used for the math result. */
@@ -57,6 +58,10 @@ data class ProcessingOptions(
     val decoder: DecoderConfig? = null,
     /** Single-phase power from a voltage and a current channel, or null. */
     val power: PowerConfig? = null,
+    /** Equivalent-time sampling factor for repetitive signals (1 = off). */
+    val ets: Int = 1,
+    /** Channel whose rising mid-level crossing aligns the frames for equivalent-time sampling. */
+    val etsChannel: Int = 1,
 )
 
 /** A trace ready to draw: volts at t0 + i*dt; [max] set for min/max (peak) data. */
@@ -84,6 +89,8 @@ class ProcessedFrame(
     val delay: Pair<Double?, Double?>?,
     val insight: SignalInsight?,
     val power: PowerReport? = null,
+    /** Equivalent-time sampling: the share of the fine grid filled, or null when it is off. */
+    val etsCoverage: Double? = null,
 )
 
 /**
@@ -95,11 +102,14 @@ class FrameProcessor {
     private val acc = HashMap<Int, Pair<FloatArray, FloatArray?>>()
     private val accKey = HashMap<Int, Triple<Int, Double, Double>>()
     private var accCount = 0
+    private var ets: EtsAccumulator? = null
+    private var etsSeq = Long.MIN_VALUE
 
     fun resetAveraging() {
         acc.clear()
         accKey.clear()
         accCount = 0
+        ets?.reset()
     }
 
     fun process(frame: Frame, o: ProcessingOptions): ProcessedFrame {
@@ -128,6 +138,21 @@ class FrameProcessor {
                 max = a.second?.copyOf()
             }
             traces[t.channel] = DisplayTrace(t.channel, t.t0, t.dt, min, max)
+        }
+
+        // Equivalent-time sampling rebuilds a repetitive signal from many frames, once enough
+        // of its fine grid is filled; until then the plain frame shows.
+        var etsCoverage: Double? = null
+        if (o.ets > 1 && frame.kind == FrameKind.WAVE) {
+            val acc = ets?.takeIf { it.factor == o.ets } ?: EtsAccumulator(o.ets).also { ets = it }
+            if (frame.seq != etsSeq) {
+                etsSeq = frame.seq
+                acc.add(traces, o.etsChannel)
+            }
+            etsCoverage = acc.coverage()
+            if (etsCoverage >= 0.6) acc.result()?.let { traces.putAll(it) }
+        } else if (o.ets <= 1) {
+            ets = null
         }
 
         val c1 = traces[1]
@@ -171,6 +196,6 @@ class FrameProcessor {
             val i = traces[cfg.currentChannel]
             if (v != null && i != null && v.count == i.count) Power.analyze(v.samples(), i.samples(), v.dt, cfg) else null
         }
-        return ProcessedFrame(frame, traces, meas, spectrum, o.fftChannel, harmonics, decoded, baud, delay, insight, power)
+        return ProcessedFrame(frame, traces, meas, spectrum, o.fftChannel, harmonics, decoded, baud, delay, insight, power, etsCoverage)
     }
 }

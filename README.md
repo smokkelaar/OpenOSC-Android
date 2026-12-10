@@ -16,6 +16,9 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Up to 64K points per channel; when stopped the whole record is fetched and you zoom
   and pan through it on the phone, with an overview strip of the record.
 - sin(x)/x reconstruction, persistence, averaging, a reference waveform (REF).
+- Equivalent-time sampling for repetitive signals: frames that trigger at different
+  fractions of a sample are aligned on the interpolated trigger crossing and merged into a
+  grid 4–16× finer, so fast edges get more detail than the ADC rate gives.
 - 19 measurements per channel on every sample (frequency, Vpp, RMS, duty, rise/fall,
   overshoot, …) plus CH1→CH2 delay and phase.
 - Math channel: A+B, A−B, A×B (power), A÷B, integrate, derive, invert.

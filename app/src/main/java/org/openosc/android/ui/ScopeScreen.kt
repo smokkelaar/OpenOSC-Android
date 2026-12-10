@@ -199,7 +199,7 @@ fun ScopeScreen(vm: AppViewModel) {
     @Composable
     fun PlotArea(m: Modifier) {
         Column(m) {
-            StatusBar(s, st, stats.framesPerSecond, rolling, stopped && localWindow != null)
+            StatusBar(s, st, stats.framesPerSecond, rolling, stopped && localWindow != null, processed?.etsCoverage)
             if (historyIndex != null || (maskOn.enabled && maskStats.tested > 0)) {
                 Row(Modifier.fillMaxWidth().background(Palette.surfaceHigh).padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     historyIndex?.let { i ->
@@ -355,7 +355,7 @@ fun ScopeScreen(vm: AppViewModel) {
 }
 
 @Composable
-private fun StatusBar(s: ScopeSettings?, st: ScopeStatus?, fps: Double, rolling: Boolean, localZoom: Boolean) {
+private fun StatusBar(s: ScopeSettings?, st: ScopeStatus?, fps: Double, rolling: Boolean, localZoom: Boolean, etsCoverage: Double? = null) {
     Row(
         Modifier.fillMaxWidth().background(Palette.surface).padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -380,6 +380,10 @@ private fun StatusBar(s: ScopeSettings?, st: ScopeStatus?, fps: Double, rolling:
         }
         Spacer(Modifier.weight(1f))
         if (localZoom) Tag("ZOOM", Palette.accent)
+        etsCoverage?.let {
+            Spacer(Modifier.width(6.dp))
+            Tag("ETS ${(it * 100).toInt()}%", if (it >= 0.6) Palette.ok else Palette.warn)
+        }
         Spacer(Modifier.width(6.dp))
         Text("%.0f fps".format(fps), color = Palette.textDim, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
     }
@@ -734,6 +738,19 @@ private fun DisplayPanel(vm: AppViewModel, onClose: () -> Unit) {
         SwitchRow("sin(x)/x reconstruction when zoomed in", view.sinc) { v -> vm.updateView { it.copy(sinc = v) } }
         ChoiceRow("Persistence (afterglow)", listOf(0, 4, 8, 16, 32), view.persistence, { if (it == 0) "Off" else "$it" }) { n -> vm.updateView { it.copy(persistence = n) } }
         ChoiceRow("Averaging", listOf(1, 2, 4, 8, 16, 64), processing.averaging, { if (it == 1) "Off" else "$it" }) { n -> vm.updateProcessing { it.copy(averaging = n) } }
+        val engineNow by vm.engine.collectAsState()
+        ChoiceRow("Equivalent-time sampling (repetitive signals)", listOf(1, 4, 8, 16), processing.ets, { if (it == 1) "Off" else "×$it" }) { n ->
+            val src = engineNow?.settings?.value?.triggerSource ?: 1
+            vm.updateProcessing { it.copy(ets = n, etsChannel = src) }
+        }
+        if (processing.ets > 1) {
+            Text(
+                "Frames that trigger at different fractions of a sample are merged into a grid ${processing.ets}× finer, for edges and fast signals " +
+                    "that repeat exactly. It shows once 60 % of the grid is filled (the ETS tag); a change of time base starts again.",
+                color = Palette.textDim,
+                fontSize = 12.sp,
+            )
+        }
         ChoiceRow("Points per channel", listOf(1024, 4096, 16384, 65536), view.resolution, { if (it >= 1024) "${it / 1024}K" else "$it" }) { n -> vm.updateView { it.copy(resolution = n) } }
         SwitchRow("Record overview strip", view.showOverview) { v -> vm.updateView { it.copy(showOverview = v) } }
         SwitchRow("Signal hints", view.showInsight) { v -> vm.updateView { it.copy(showInsight = v) } }
