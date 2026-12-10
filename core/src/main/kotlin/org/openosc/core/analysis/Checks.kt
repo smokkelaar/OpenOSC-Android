@@ -35,6 +35,10 @@ enum class CheckKind(val title: String, val hint: String, val car: Boolean = fal
     PWM("PWM, servo or fan signal", "CH1 on the signal. Recognises RC servo pulses and 4-pin fan PWM."),
     OSCILLATOR("Crystal or oscillator", "CH1 on the oscillator output (a 10× probe disturbs a crystal least). Enter the nominal frequency."),
     LOGIC("Logic levels", "CH1 on a digital signal. Pick the logic family to check levels, edges and ringing."),
+    I2C(
+        "I²C pull-ups and edges",
+        "CH1 on SCL (or SDA) while the bus talks. Pick the supply. Checks the rise time against each bus mode and the low level; enter the pull-up to get the bus capacitance and the pull-up range that works.",
+    ),
     BOUNCE("Switch or relay bounce", "CH1 on the contact with a pull-up. Arms a single capture on the falling edge; press the button."),
     CHARGING(
         "Car battery and alternator",
@@ -102,6 +106,8 @@ object Checks {
         } else {
             CheckSetup(ac = true, voltsPerDiv = 0.5, secondsPerDiv = timeFor(nominal, 3.0), triggerLevel = 0.0)
         }
+        // Several clocks of a 100–400 kHz bus on screen.
+        CheckKind.I2C -> CheckSetup(ac = false, voltsPerDiv = ceil125(family.supply / 4), secondsPerDiv = 5e-6, triggerLevel = family.supply / 2)
         CheckKind.LOGIC -> CheckSetup(ac = false, voltsPerDiv = ceil125(family.supply / 4), secondsPerDiv = 10e-6, triggerLevel = family.supply / 2)
         CheckKind.STEP -> CheckSetup(ac = false, voltsPerDiv = 1.0, secondsPerDiv = 1e-3, triggerLevel = 1.0, auto = true)
         // 2.4 µs on screen: a round trip of up to about 230 m of coax.

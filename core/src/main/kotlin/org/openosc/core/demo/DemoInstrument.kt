@@ -152,6 +152,9 @@ class DemoInstrument(
     // CH1 on a photodiode under a lamp (DEMO:LIGHT STEADY|CHEAP|PWM|OFF) for the flicker check.
     private var light = "OFF"
 
+    // CH1 on an I²C clock at 100 kHz with these pull-ups on 200 pF (DEMO:I2C <ohms>|OFF), 0 = off.
+    private var i2cPullUp = 0.0
+
     private fun carLevel(t: Double): Double {
         fun bridge(fe: Double, open: Boolean): Double {
             val a = sin(2 * PI * fe * t)
@@ -299,7 +302,9 @@ class DemoInstrument(
     private fun yinc(ch: Int) = chScale[ch - 1] * 3.0 / 80.0
 
     private fun signal(ch: Int, t: Double, phase: Double): Double = when (ch) {
-        1 -> if (light != "OFF") {
+        1 -> if (i2cPullUp > 0) {
+            org.openosc.core.analysis.I2cBus.clockSignal(t, 100e3, i2cPullUp) + 0.01 * random.nextGaussian()
+        } else if (light != "OFF") {
             org.openosc.core.analysis.LightFlicker.lamp(light, t + phase / (2 * PI * 1000.0)) + 0.003 * random.nextGaussian()
         } else if (car != "OFF") carLevel(if (car == "CRANK" || car.startsWith("INJ")) t else t + phase / (2 * PI * 1000.0)) else {
             val w = 2 * PI * signalFrequency1
@@ -891,6 +896,7 @@ class DemoInstrument(
             }
             "SOUR:ARB:POIN" -> reply(arbCodes.size.toString())
             "DEMO:SIG2" -> if (query) reply(sig2) else setBus(arg.trim().uppercase())
+            "DEMO:I2C" -> if (query) reply(num(i2cPullUp)) else i2cPullUp = arg.trim().toDoubleOrNull()?.coerceIn(100.0, 1e6) ?: 0.0
             "DEMO:LIGHT" -> if (query) reply(light) else light = arg.trim().uppercase().takeIf { it in listOf("STEADY", "CHEAP", "PWM") } ?: "OFF"
             "DEMO:CAR" -> if (query) reply(car) else car = arg.trim().uppercase().takeIf { it in listOf("REST", "RUN", "DIODE", "CRANK", "WHEEL", "INJECTOR", "INJWEAK", "LAMBDA", "LAZY") } ?: "OFF"
             "DEMO:GLITCH" -> if (query) reply(glitchFrames.toString()) else glitchFrames = arg.trim().toIntOrNull()?.coerceIn(0, 100) ?: 1

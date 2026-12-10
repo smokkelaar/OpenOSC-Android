@@ -65,6 +65,9 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Speed sensors: rpm from a Hall, optical or inductive pickup; a crankshaft trigger wheel
   (60−2, 36−1, …) is recognised from its gap, so no tooth count is needed, and an uneven
   tooth spacing (a damaged tooth, a loose sensor) is flagged.
+- I²C bus health on SCL or SDA: the rise time (30–70 %) against Standard, Fast and Fast-mode
+  Plus, the fall time and the low level; with the pull-up entered, the bus capacitance and
+  the range of pull-ups that work for each mode.
 - Light flicker from a photodiode or a small solar cell: the flicker frequency, percent
   flicker and flicker index, the IEEE 1789 risk zone (no effect, low or high risk) and the
   stroboscopic visibility measure (SVM, the EU ecodesign limit is 0.4). Finds the LED lamp
@@ -152,7 +155,7 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 
 **Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
 files, settings, parts on the component tester, and a filter, a woofer and other parts for
-the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, a car battery, injectors and lambda sensors for the car checks, and a UART,
+the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, an I²C clock with weak or strong pull-ups, a car battery, injectors and lambda sensors for the car checks, and a UART,
 CAN or LIN bus on CH2 for the decoders), so the whole app can be tried without a meter.
 
 ## Connecting

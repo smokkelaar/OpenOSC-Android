@@ -91,13 +91,17 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
     // The demo puts its 1 µF capacitor behind R on CH1 for the step check; take it off again on leaving.
     var demoRc by remember { mutableStateOf(false) }
     var demoCar by remember { mutableStateOf<String?>(null) }
-    var demoLamp by remember { mutableStateOf<String?>(null) }
+    // The demo lamp or I²C bus on CH1.
+    var demoSignal by remember { mutableStateOf<String?>(null) }
     DisposableEffect(e) {
         onDispose {
             vm.lastCheck.value = null
             if (demoRc) e.command("DEMO:PART OFF")
             if (demoCar != null) e.command("DEMO:CAR OFF")
-            if (demoLamp != null) e.command("DEMO:LIGHT OFF")
+            if (demoSignal != null) {
+                e.command("DEMO:LIGHT OFF")
+                e.command("DEMO:I2C OFF")
+            }
         }
     }
 
@@ -112,6 +116,10 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 CheckKind.PWM -> Checks.pwm(m)
                 CheckKind.OSCILLATOR -> Checks.oscillator(m, nominal, p?.insight?.takeIf { it.channel == 1 })
                 CheckKind.LOGIC -> Checks.logic(m, family)
+                CheckKind.I2C -> {
+                    val t = p?.traces?.get(1)
+                    remember(p, nominal, family) { org.openosc.core.analysis.I2cBus.check(t?.samples(), t?.dt ?: 0.0, nominal, family.supply) }
+                }
                 CheckKind.STEP -> {
                     val t = p?.traces?.get(1)
                     remember(p, nominal) { Checks.stepResult(t?.let { Checks.stepFit(it.samples(), it.dt) }, nominal) }
@@ -181,10 +189,13 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             // The previous check's demo part, car or lamp would cover the new one's signal.
             if (demoRc) e.command("DEMO:PART OFF")
             if (demoCar != null) e.command("DEMO:CAR OFF")
-            if (demoLamp != null) e.command("DEMO:LIGHT OFF")
+            if (demoSignal != null) {
+                e.command("DEMO:LIGHT OFF")
+                e.command("DEMO:I2C OFF")
+            }
             demoRc = false
             demoCar = null
-            demoLamp = null
+            demoSignal = null
         }
         // Two groups, so the list stays short enough to find a job at a glance.
         for ((group, kinds) in CheckKind.entries.groupBy { it.car }.toSortedMap()) {
@@ -198,7 +209,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             return@Panel
         }
         Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
-        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT) {
+        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C) {
             OutlinedTextField(
                 value = nominalText,
                 onValueChange = { nominalText = it },
@@ -210,6 +221,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                             CheckKind.CRANKING -> "Cylinders (optional), e.g. 4"
                             CheckKind.SPEED -> "Pulses per revolution (not needed for a 60−2 wheel)"
                             CheckKind.CABLE -> "Velocity factor (0.66 coax, 0.82 foam coax, 0.65 twisted pair)"
+                            CheckKind.I2C -> "Pull-up resistor (optional), e.g. 4.7k"
                             CheckKind.LIGHT -> "Dark level in volts (optional), if the covered sensor does not read 0 V"
                             else -> "Resistor (optional), e.g. 10k: gives C = τ/R"
                         },
@@ -239,12 +251,19 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
         }
         if (demo && k == CheckKind.LIGHT) {
             val names = mapOf("STEADY" to "Good LED lamp", "CHEAP" to "Cheap LED lamp", "PWM" to "PWM dimmer")
-            ChoiceRow("Demo lamp", names.keys.toList(), demoLamp ?: "", { names[it] ?: it }, Palette.ok) { m ->
-                demoLamp = m
+            ChoiceRow("Demo lamp", names.keys.toList(), demoSignal ?: "", { names[it] ?: it }, Palette.ok) { m ->
+                demoSignal = m
                 e.command("DEMO:LIGHT $m")
             }
         }
-        if (k == CheckKind.LOGIC || k == CheckKind.BOUNCE) {
+        if (demo && k == CheckKind.I2C) {
+            val names = mapOf("10000" to "10 kΩ pull-ups", "2200" to "2.2 kΩ pull-ups", "1000" to "1 kΩ pull-ups")
+            ChoiceRow("Demo bus (100 kHz, 200 pF)", names.keys.toList(), demoSignal ?: "", { names[it] ?: it }, Palette.ok) { m ->
+                demoSignal = m
+                e.command("DEMO:I2C $m")
+            }
+        }
+        if (k == CheckKind.LOGIC || k == CheckKind.BOUNCE || k == CheckKind.I2C) {
             ChoiceRow(null, LogicFamily.entries, family, { it.label }) { family = it }
         }
         if (k == CheckKind.STEP || k == CheckKind.CABLE) {
