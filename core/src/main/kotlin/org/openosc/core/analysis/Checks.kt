@@ -30,7 +30,7 @@ data class CheckSetup(
     val normal: Boolean = false,
 )
 
-enum class CheckKind(val title: String, val hint: String) {
+enum class CheckKind(val title: String, val hint: String, val car: Boolean = false) {
     RIPPLE("Supply ripple", "CH1 on the supply output, AC coupled. Enter the nominal DC voltage."),
     PWM("PWM, servo or fan signal", "CH1 on the signal. Recognises RC servo pulses and 4-pin fan PWM."),
     OSCILLATOR("Crystal or oscillator", "CH1 on the oscillator output (a 10× probe disturbs a crystal least). Enter the nominal frequency."),
@@ -39,22 +39,27 @@ enum class CheckKind(val title: String, val hint: String) {
     CHARGING(
         "Car battery and alternator",
         "CH1 on the battery: probe tip on +, ground on −. Engine off: state of charge. Engine running: charging voltage and the alternator's ripple.",
+        car = true,
     ),
     CRANKING(
         "Car start and compression",
         "CH1 on the battery, then crank the engine: the capture starts on the dip. Shows the battery's dip, cranking speed and how even the cylinders compress. Enter the cylinder count to find a weak one.",
+        car = true,
     ),
     INJECTOR(
         "Fuel injector",
         "CH1 on the injector's control wire (the one the ECU switches to ground), with the 10× probe: the switch-off spike reaches 60–80 V. Engine idling or cranking.",
+        car = true,
     ),
     LAMBDA(
         "Lambda (O2) sensor",
         "CH1 on the signal wire of a narrowband (zirconia) sensor, engine warm at about 2000 rpm. It should swing between below 0.2 and above 0.8 V, fast and about once a second or more.",
+        car = true,
     ),
     SPEED(
         "Speed sensor (rpm)",
         "CH1 on a Hall, optical or inductive pickup (a crankshaft sensor, an ABS wheel, a fan's tach wire). A trigger wheel like 60−2 is recognised by itself; otherwise enter the pulses per revolution.",
+        car = true,
     ),
     LIGHT(
         "Light flicker",

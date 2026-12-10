@@ -175,17 +175,22 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             }
             return@Panel
         }
-        FlowRow {
-            for (c in CheckKind.entries) Choice(c.title, c == kind) {
-                kind = c
-                armed = false
-                // The previous check's demo part, car or lamp would cover the new one's signal.
-                if (demoRc) e.command("DEMO:PART OFF")
-                if (demoCar != null) e.command("DEMO:CAR OFF")
-                if (demoLamp != null) e.command("DEMO:LIGHT OFF")
-                demoRc = false
-                demoCar = null
-                demoLamp = null
+        val pick: (CheckKind) -> Unit = { c ->
+            kind = c
+            armed = false
+            // The previous check's demo part, car or lamp would cover the new one's signal.
+            if (demoRc) e.command("DEMO:PART OFF")
+            if (demoCar != null) e.command("DEMO:CAR OFF")
+            if (demoLamp != null) e.command("DEMO:LIGHT OFF")
+            demoRc = false
+            demoCar = null
+            demoLamp = null
+        }
+        // Two groups, so the list stays short enough to find a job at a glance.
+        for ((group, kinds) in CheckKind.entries.groupBy { it.car }.toSortedMap()) {
+            Text(if (group) "Car and engine" else "Electronics", color = Palette.textDim, fontSize = 12.sp)
+            FlowRow {
+                for (c in kinds) Choice(c.title, c == kind) { pick(c) }
             }
         }
         if (k == null) {

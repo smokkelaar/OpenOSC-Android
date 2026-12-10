@@ -111,7 +111,7 @@ class ScreenshotTour {
         shot("03-scope-xy")
         vm.updateView { it.copy(xy = false) }
         compose.onNodeWithText("Checks").performScrollTo().performClick()
-        compose.onNodeWithText("PWM, servo or fan signal").performClick()
+        compose.onNodeWithText("PWM, servo or fan signal").performScrollTo().performClick()
         compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
         settle(2500)
         shot("04-scope-checks")
@@ -123,8 +123,8 @@ class ScreenshotTour {
         compose.onNodeWithText("Close").performClick()
         // RC step check on the demo's 1 µF behind 1 kΩ: τ should read about 1 ms.
         compose.onNodeWithText("Checks").performScrollTo().performClick()
-        compose.onNodeWithText("RC step response").performClick()
-        compose.onNode(hasSetTextAction()).performTextInput("1k")
+        compose.onNodeWithText("RC step response").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("1k")
         compose.onNodeWithText("Generator: 100 Hz square").performScrollTo().performClick()
         settle(800)
         compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
@@ -178,7 +178,7 @@ class ScreenshotTour {
         compose.onNodeWithText("Checks").performScrollTo().performClick()
         compose.onNodeWithText("Car start and compression").performScrollTo().performClick()
         compose.onNodeWithText("A start, one weak cylinder").performScrollTo().performClick()
-        compose.onNode(hasSetTextAction()).performTextInput("4")
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("4")
         compose.onNodeWithText("Arm").performScrollTo().performClick()
         waitFor(15000, "the start capture") { eng.status.value?.stopped == true && compose.onAllNodesWithText("Cranking speed").fetchSemanticsNodes().isNotEmpty() }
         settle(1500)
