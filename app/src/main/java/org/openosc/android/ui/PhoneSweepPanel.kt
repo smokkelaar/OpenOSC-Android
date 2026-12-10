@@ -345,7 +345,8 @@ private fun ImpedancePlot(points: List<ImpedancePoint>, summary: ImpedanceSummar
                     if (m == 1.0 || zHi - zLo <= 2) {
                         textPaint.textAlign = Paint.Align.RIGHT
                         textPaint.color = zColor.toArgb()
-                        nc.drawText(Units.format(z, "Ω", 2).replace(".0 ", " "), left - 6f, yy + 9f, textPaint)
+                        // Clear of the frequency labels below the plot.
+                        nc.drawText(Units.format(z, "Ω", 2).replace(".0 ", " "), left - 6f, (yy + 9f).coerceIn(top + 18f, bottom - 2f), textPaint)
                     }
                 }
                 e++
@@ -353,7 +354,7 @@ private fun ImpedancePlot(points: List<ImpedancePoint>, summary: ImpedanceSummar
             for (p in listOf(90.0, 45.0, 0.0, -45.0, -90.0)) {
                 textPaint.textAlign = Paint.Align.LEFT
                 textPaint.color = phColor.toArgb()
-                nc.drawText("${p.toInt()}°", right + 6f, yp(p) + 9f, textPaint)
+                nc.drawText("${p.toInt()}°", right + 6f, (yp(p) + 9f).coerceIn(top + 18f, bottom - 2f), textPaint)
             }
             drawLine(phColor.copy(alpha = 0.35f), Offset(left, yp(0.0)), Offset(right, yp(0.0)))
             summary?.resonanceHz?.let { f0 ->
