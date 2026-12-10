@@ -24,6 +24,8 @@ data class CheckSetup(
     val triggerPositionPercent: Double = 50.0,
     /** Let the meter's auto setup find the timebase and levels instead. */
     val auto: Boolean = false,
+    /** Channel offset in volts (the firmware allows ±4 divisions); null: the default for the coupling. */
+    val offset: Double? = null,
 )
 
 enum class CheckKind(val title: String, val hint: String) {
@@ -32,6 +34,14 @@ enum class CheckKind(val title: String, val hint: String) {
     OSCILLATOR("Crystal or oscillator", "CH1 on the oscillator output (a 10× probe disturbs a crystal least). Enter the nominal frequency."),
     LOGIC("Logic levels", "CH1 on a digital signal. Pick the logic family to check levels, edges and ringing."),
     BOUNCE("Switch or relay bounce", "CH1 on the contact with a pull-up. Arms a single capture on the falling edge; press the button."),
+    CHARGING(
+        "Car battery and alternator",
+        "CH1 on the battery: probe tip on +, ground on −. Engine off: state of charge. Engine running: charging voltage and the alternator's ripple.",
+    ),
+    CRANKING(
+        "Car start and compression",
+        "CH1 on the battery, then crank the engine: the capture starts on the dip. Shows the battery's dip, cranking speed and how even the cylinders compress. Enter the cylinder count to find a weak one.",
+    ),
     STEP(
         "RC step response",
         "CH1 on the capacitor of an RC (or a circuit's output) while a square wave drives it, such as the generator's. Enter R to get C (or L for an RL).",
@@ -67,6 +77,12 @@ object Checks {
         }
         CheckKind.LOGIC -> CheckSetup(ac = false, voltsPerDiv = ceil125(family.supply / 4), secondsPerDiv = 10e-6, triggerLevel = family.supply / 2)
         CheckKind.STEP -> CheckSetup(ac = false, voltsPerDiv = 1.0, secondsPerDiv = 1e-3, triggerLevel = 1.0, auto = true)
+        // 0–16 V on screen: 2 V/div with the trace four divisions down.
+        CheckKind.CHARGING -> CheckSetup(ac = false, voltsPerDiv = 2.0, secondsPerDiv = 2e-3, triggerLevel = 13.0, offset = -8.0)
+        CheckKind.CRANKING -> CheckSetup(
+            ac = false, voltsPerDiv = 2.0, secondsPerDiv = 0.2, triggerLevel = 11.0, triggerRising = false,
+            single = true, triggerPositionPercent = 10.0, offset = -8.0,
+        )
         CheckKind.BOUNCE -> CheckSetup(
             ac = false, voltsPerDiv = ceil125(family.supply / 4), secondsPerDiv = 1e-3, triggerLevel = family.supply / 2,
             triggerRising = false, single = true, triggerPositionPercent = 10.0,

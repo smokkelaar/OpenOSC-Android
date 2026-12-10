@@ -146,6 +146,39 @@ class DemoInstrument(
         }
     }
 
+    // CH1 on a car battery (DEMO:CAR REST|RUN|DIODE|CRANK|OFF) for the car checks.
+    private var car = "OFF"
+
+    private fun carLevel(t: Double): Double {
+        fun bridge(fe: Double, open: Boolean): Double {
+            val a = sin(2 * PI * fe * t)
+            val b = sin(2 * PI * fe * t - 2 * PI / 3)
+            val c = sin(2 * PI * fe * t + 2 * PI / 3)
+            return (if (open) max(b, c) else max(a, max(b, c))) - min(a, min(b, c))
+        }
+        val noise = 0.02 * random.nextGaussian()
+        return noise + when (car) {
+            "REST" -> 12.45
+            // 0.27 is the healthy bridge's ripple in these units: scale it to 0.15 V.
+            "RUN" -> 14.2 + (bridge(210.0, false) - 1.654) * 0.15 / 0.27
+            "DIODE" -> 13.9 + (bridge(210.0, true) - 1.378) * 0.15 / 0.27
+            "CRANK" -> when {
+                t < 0 -> 12.6
+                t < 1.4 -> {
+                    // Four cylinders at 190 rpm, the third one weak.
+                    val f = 190.0 / 60 * 2
+                    val k = (t * f).toInt()
+                    val ph = t * f - k
+                    val depth = if (k % 4 == 2) 0.35 else 0.6
+                    val dip = if (ph < 0.6) depth * (1 - kotlin.math.cos(2 * PI * ph / 0.6)) / 2 else 0.0
+                    10.5 - 0.7 * exp(-t / 0.04) - dip
+                }
+                else -> 14.1 - 1.4 * exp(-(t - 1.4) / 0.25)
+            }
+            else -> 0.0
+        }
+    }
+
     /** The bus on CH2 at time [t]: one message per period, starting at t = 0 of each period. */
     private fun busLevel(t: Double, phase: Double): Double {
         val shifted = t + phase / (2 * PI) * busPeriod
@@ -258,7 +291,7 @@ class DemoInstrument(
     private fun yinc(ch: Int) = chScale[ch - 1] * 3.0 / 80.0
 
     private fun signal(ch: Int, t: Double, phase: Double): Double = when (ch) {
-        1 -> {
+        1 -> if (car != "OFF") carLevel(if (car == "CRANK") t else t + phase / (2 * PI * 1000.0)) else {
             val w = 2 * PI * signalFrequency1
             1.0 * sin(w * t + phase) + 0.05 * sin(3 * w * t + 3 * phase) + 0.01 * random.nextGaussian()
         }
@@ -804,6 +837,7 @@ class DemoInstrument(
             }
             "SOUR:ARB:POIN" -> reply(arbCodes.size.toString())
             "DEMO:SIG2" -> if (query) reply(sig2) else setBus(arg.trim().uppercase())
+            "DEMO:CAR" -> if (query) reply(car) else car = arg.trim().uppercase().takeIf { it in listOf("REST", "RUN", "DIODE", "CRANK") } ?: "OFF"
             "DEMO:GLITCH" -> if (query) reply(glitchFrames.toString()) else glitchFrames = arg.trim().toIntOrNull()?.coerceIn(0, 100) ?: 1
             "DEMO:PART" -> if (query) reply(demoPart ?: "OFF") else {
                 val parts = arg.split(',').map { it.trim().uppercase() }

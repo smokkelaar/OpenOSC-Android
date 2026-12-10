@@ -51,6 +51,12 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   families (levels, slow edges, ringing) and switch or relay bounce (count, duration and a
   debounce time from one capture), and an RC step response: an exponential fitted to the
   edge gives τ, rise time, bandwidth, settling time and, with R entered, C or L.
+- Car checks from the battery posts: state of charge at rest; with the engine running the
+  charging voltage and the alternator's ripple, where a pattern that repeats every few humps
+  points at an open rectifier diode or a weak stator phase; and one capture of a start: the
+  battery's dip, the cranking time and speed, and the relative compression of the cylinders
+  (each compression stroke leaves a dip in the battery voltage; a weak cylinder a shallower
+  one, found by its position when the cylinder count is entered).
 
 **Multimeter**
 - Big reading, every function, auto range, REL, HOLD, min/max/mean/σ and a trend chart.
@@ -125,8 +131,8 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 
 **Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
 files, settings, parts on the component tester, and a filter, a woofer and other parts for
-the phone sweep, an RC for the step check, and a UART, CAN or LIN bus on CH2 for the
-decoders), so the whole app can be tried without a meter.
+the phone sweep, an RC for the step check, a car battery for the car checks, and a UART,
+CAN or LIN bus on CH2 for the decoders), so the whole app can be tried without a meter.
 
 ## Connecting
 

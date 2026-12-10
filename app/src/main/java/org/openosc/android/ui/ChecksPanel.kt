@@ -55,7 +55,9 @@ private fun applyCheckSetup(e: ScopeEngine, s: CheckSetup) {
     }
     e.setChannelScale(1, s.voltsPerDiv)
     // AC signals sit in the middle; DC logic starts three divisions below the centre.
-    e.setChannelOffset(1, if (s.ac) 0.0 else -3 * s.voltsPerDiv)
+    e.setChannelOffset(1, s.offset ?: if (s.ac) 0.0 else -3 * s.voltsPerDiv)
+    // A single capture at a slow time base must not turn into roll mode.
+    if (s.single && s.secondsPerDiv >= 0.05) e.setRoll(false)
     e.setTimeScale(s.secondsPerDiv)
     e.setTriggerMode("EDGE")
     e.setTriggerSource(1)
@@ -87,8 +89,12 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
     val demo = (connection as? org.openosc.android.Connection.Connected)?.demo == true
     // The demo puts its 1 µF capacitor behind R on CH1 for the step check; take it off again on leaving.
     var demoRc by remember { mutableStateOf(false) }
+    var demoCar by remember { mutableStateOf<String?>(null) }
     DisposableEffect(e) {
-        onDispose { if (demoRc) e.command("DEMO:PART OFF") }
+        onDispose {
+            if (demoRc) e.command("DEMO:PART OFF")
+            if (demoCar != null) e.command("DEMO:CAR OFF")
+        }
     }
 
     Panel("Guided checks", onClose) {
@@ -106,6 +112,21 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                     val t = p?.traces?.get(1)
                     remember(p, nominal) { Checks.stepResult(t?.let { Checks.stepFit(it.samples(), it.dt) }, nominal) }
                 }
+                CheckKind.CHARGING -> {
+                    val t = p?.traces?.get(1)
+                    remember(p) { org.openosc.core.analysis.CarChecks.charging(t?.samples(), t?.dt ?: 0.0) }
+                }
+                CheckKind.CRANKING -> {
+                    val captured = status?.stopped == true
+                    val t = p?.traces?.get(1)
+                    remember(p, captured, nominal) {
+                        if (!captured) {
+                            CheckResult("Armed: crank the engine (the capture starts on the dip).", Verdict.INFO, emptyList())
+                        } else {
+                            org.openosc.core.analysis.CarChecks.cranking(t?.samples(), t?.dt ?: 0.0, nominal?.toInt())
+                        }
+                    }
+                }
                 CheckKind.BOUNCE -> {
                     val captured = status?.stopped == true
                     val t = p?.traces?.get(1)
@@ -116,7 +137,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             Text(k.title, color = Palette.textDim, fontSize = 12.sp)
             CheckResultView(result)
             Row {
-                if (k == CheckKind.BOUNCE) {
+                if (k == CheckKind.BOUNCE || k == CheckKind.CRANKING) {
                     ActionButton("Re-arm", Palette.ok) { e.single() }
                 } else {
                     ActionButton("Set up again") { applyCheckSetup(e, Checks.setup(k, nominal, family)) }
@@ -136,7 +157,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             return@Panel
         }
         Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
-        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP) {
+        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING) {
             OutlinedTextField(
                 value = nominalText,
                 onValueChange = { nominalText = it },
@@ -145,6 +166,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                         when (k) {
                             CheckKind.RIPPLE -> "Nominal DC voltage, e.g. 12"
                             CheckKind.OSCILLATOR -> "Nominal frequency, e.g. 16M or 32.768k"
+                            CheckKind.CRANKING -> "Cylinders (optional), e.g. 4"
                             else -> "Resistor (optional), e.g. 10k: gives C = τ/R"
                         },
                     )
@@ -152,6 +174,14 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
+        if (demo && (k == CheckKind.CHARGING || k == CheckKind.CRANKING)) {
+            val options = if (k == CheckKind.CHARGING) listOf("REST", "RUN", "DIODE") else listOf("CRANK")
+            val names = mapOf("REST" to "Engine off", "RUN" to "Running", "DIODE" to "Bad diode", "CRANK" to "A start, one weak cylinder")
+            ChoiceRow("Demo car", options, demoCar ?: "", { names[it] ?: it }, Palette.ok) { m ->
+                demoCar = m
+                e.command("DEMO:CAR $m")
+            }
         }
         if (k == CheckKind.LOGIC || k == CheckKind.BOUNCE) {
             ChoiceRow(null, LogicFamily.entries, family, { it.label }) { family = it }
@@ -171,7 +201,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             }
             if (demo) Text("Demo: a 1 µF capacitor behind R (1 kΩ if empty) sits on CH1.", color = Palette.textDim, fontSize = 12.sp)
         }
-        ActionButton(if (k == CheckKind.BOUNCE) "Arm" else "Set up the scope", Palette.ok) {
+        ActionButton(if (k == CheckKind.BOUNCE || k == CheckKind.CRANKING) "Arm" else "Set up the scope", Palette.ok) {
             applyCheckSetup(e, Checks.setup(k, nominal, family))
             armed = true
         }

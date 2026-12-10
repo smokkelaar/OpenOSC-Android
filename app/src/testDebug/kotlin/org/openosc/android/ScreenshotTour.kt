@@ -171,6 +171,16 @@ class ScreenshotTour {
         shot("09-scope-waterfall")
         eng.command("DEMO:PART OFF")
         vm.updateProcessing { it.copy(fftChannel = 0) }
+        // Car start on the demo: battery dip, cranking speed and the weak cylinder.
+        compose.onNodeWithText("Checks").performScrollTo().performClick()
+        compose.onNodeWithText("Car start and compression").performScrollTo().performClick()
+        compose.onNodeWithText("A start, one weak cylinder").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("4")
+        compose.onNodeWithText("Arm").performScrollTo().performClick()
+        waitFor(15000, "the start capture") { eng.status.value?.stopped == true && compose.onAllNodesWithText("Cranking speed").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10-scope-car-start")
+        compose.onNodeWithText("Close").performClick()
     }
 
     @Test
