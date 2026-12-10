@@ -209,13 +209,17 @@ the APK (sideloading).
 
 ### Signing
 
-The workflow signs with the same secrets as the AndroidAPS build:
+The app has its own release key, not shared with any other app. `tools/new-release-key.sh`
+makes one and the value of the secret. The workflow reads:
 
-- `KEYSTORE_SET`: `base64(keystore)|storePassword|keyAlias|keyPassword`, or
+- `KEYSTORE_SET`: base64 of `base64(keystore)|storePassword|keyAlias|keyPassword`, or
 - `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
 
 Without them the APK is signed with a throwaway debug key (it installs, but a later signed
 build can't update it without uninstalling first).
+
+Pull requests are never given the key, and a `v*` release fails if it isn't signed with it.
+Keep a backup of the keystore and its passwords: without them no update can install over the app.
 
 ## Building
 
