@@ -8,7 +8,14 @@
 #include "openosc/board/current.hpp"
 #include "openosc/measurement/dmm/packet.hpp"
 #include "openosc/measurement/dmm/result.hpp"
+#include "openosc/screenshot/bmp.hpp"
+#include "openosc/settings/setting_paths.hpp"
 #include <algorithm>
+#include <cerrno>
+#include <dirent.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -180,8 +187,11 @@ bool SimBackend::waiting() const {
     return scopeServed() && !held_ && capture_ == Capture::Armed && request_.trigger.mode != scope::TriggerMode::Auto;
 }
 
+// DataAccess::forceScope: refused while held; rolling takes it without a record of its own; otherwise
+// the capture in progress (or the next one to start) ends now.
 bool SimBackend::forceTrigger() {
-    if (!scopeServed() || held_ || capture_ != Capture::Armed) return false;
+    if (!scopeServed() || held_ || !configValid_ || autoBusy_) return false;
+    if (capture_ == Capture::Rolling) return true;
     forced_ = true;
     return true;
 }
@@ -716,5 +726,196 @@ std::string SimBackend::status() const {
                   int(request_.trigger.level), unsigned(function_), unsigned(autoRange_), rangeIndex_ + 1, unsigned(busy()),
                   unsigned(meterSequence_), unsigned(generator_.enabled));
     return text;
+}
+
+// ---------------------------------------------------------------- settings (SYSTem:SET)
+
+namespace {
+int16_t settingCode(SettingPaths::Status status) { // As the firmware's remote/settings.cpp.
+    using S = SettingPaths::Status;
+    switch (status) {
+    case S::Ok: return 0;
+    case S::Unknown: case S::Illegal: return -224;
+    case S::Type: return -104;
+    case S::Range: return -222;
+    default: return -221;
+    }
+}
+} // namespace
+
+int16_t SimBackend::settingRead(const char *path, char *out, size_t size) {
+    if (size) *out = 0;
+    const auto *setting = SettingPaths::find(path);
+    return setting ? settingCode(SettingPaths::read(prefs_, *setting, out, size)) : -224;
+}
+
+int16_t SimBackend::settingWrite(const char *path, const char *value, bool &capture) {
+    capture = false;
+    const auto *setting = SettingPaths::find(path);
+    if (!setting) return -224;
+    if (autoBusy_) return -221;
+    if (SettingPaths::runMode(*setting)) return -221; // Remote keeps 200 MHz and the user's profile.
+    Preferences chosen;
+    bool changes = false;
+    if (const auto status = SettingPaths::choose(prefs_, *setting, value, chosen, changes); status != SettingPaths::Status::Ok)
+        return settingCode(status);
+    if (changes && SettingPaths::capture(*setting)) { releaseFrame(); capture = true; }
+    prefs_ = chosen;
+    return 0;
+}
+
+int16_t SimBackend::settingKeys(const char *path, uint32_t start, char *out, size_t size, uint32_t &count, uint32_t &total) {
+    return settingCode(SettingPaths::keys(prefs_, path, start, out, size, count, total));
+}
+
+bool SimBackend::meterTemperature(dmm::TemperatureSettings settings) {
+    if (!settings.valid()) return false;
+    prefs_.meter.temperature = settings;
+    return true;
+}
+
+// ---------------------------------------------------------------- files (MMEMory)
+
+// "/openosc/FOLDER[/NAME]" (the engine checked folder and name) under the host directory.
+std::string SimBackend::hostPath(const char *path) const {
+    const char *root = "/openosc";
+    const char *rest = std::strncmp(path, root, std::strlen(root)) ? path : path + std::strlen(root);
+    return options_.storage + rest;
+}
+
+int SimBackend::fileList(const char *folder, uint32_t start, char *out, size_t size, uint32_t &count, uint32_t &total) {
+    count = total = 0; if (size) *out = 0;
+    if (options_.storage.empty()) return -250; // No volume mounted.
+    DIR *dir = opendir(hostPath(folder).c_str());
+    if (!dir) return 0; // A folder not made yet lists empty, as the firmware's.
+    std::vector<std::pair<std::string, unsigned long>> files;
+    while (const dirent *e = readdir(dir)) {
+        if (e->d_name[0] == '.') continue;
+        struct stat st{};
+        const std::string full = hostPath(folder) + "/" + e->d_name;
+        if (stat(full.c_str(), &st) || !S_ISREG(st.st_mode)) continue;
+        const char *dot = std::strrchr(e->d_name, '.');
+        if (dot && !strcasecmp(dot, ".TMP")) continue; // Still written.
+        files.emplace_back(e->d_name, (unsigned long)st.st_size);
+    }
+    closedir(dir);
+    std::sort(files.begin(), files.end());
+    size_t used = 0; bool full = false;
+    for (const auto &[name, bytes] : files) {
+        if (total++ < start || full) continue;
+        const int n = std::snprintf(out + used, size - used, "%s\"%s\",%lu", used ? "," : "", name.c_str(), bytes);
+        if (n < 0 || size_t(n) >= size - used) { out[used] = 0; full = true; continue; }
+        used += size_t(n); ++count;
+    }
+    return 0;
+}
+
+int SimBackend::fileOpen(const char *path, uint32_t &bytes) {
+    fileClose();
+    if (options_.storage.empty()) return -250;
+    struct stat st{};
+    const std::string full = hostPath(path);
+    if (stat(full.c_str(), &st) || !S_ISREG(st.st_mode)) return -256;
+    file_ = std::fopen(full.c_str(), "rb");
+    if (!file_) return -250;
+    bytes = uint32_t(st.st_size);
+    return 0;
+}
+
+size_t SimBackend::fileRead(uint32_t at, uint8_t *out, size_t size) {
+    if (!file_ || std::fseek(file_, long(at), SEEK_SET)) return 0;
+    return std::fread(out, 1, size, file_);
+}
+
+void SimBackend::fileClose() {
+    if (file_) std::fclose(file_);
+    file_ = nullptr;
+}
+
+int SimBackend::fileDelete(const char *path) {
+    if (options_.storage.empty()) return -250;
+    if (file_) return -221; // Being read.
+    const std::string full = hostPath(path);
+    struct stat st{};
+    if (stat(full.c_str(), &st) || !S_ISREG(st.st_mode)) return -256;
+    return unlink(full.c_str()) ? -250 : 0;
+}
+
+// ---------------------------------------------------------------- screen (DISP:DATA?)
+
+namespace {
+constexpr uint16_t rgb565(unsigned r, unsigned g, unsigned b) { return uint16_t(((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3)); }
+}
+
+// The scope screen as a picture: grid, both traces of the newest record, the run state as a coloured
+// bar. Not the firmware's drawing (no text), but its size and pixel format, for hosts that show it.
+void SimBackend::drawScreen() {
+    constexpr int W = int(BmpImage::Width), H = int(BmpImage::Height), X0 = 10, Y0 = 20, Div = 25;
+    screen_.assign(size_t(W) * H, rgb565(8, 8, 16));
+    auto put = [&](int x, int y, uint16_t c) { if (x >= 0 && x < W && y >= 0 && y < H) screen_[size_t(y) * W + x] = c; };
+    const uint16_t bar = held_ ? rgb565(200, 40, 40) : rgb565(40, 170, 60);
+    for (int y = 0; y < 14; ++y) for (int x = 0; x < W; ++x) put(x, y, bar);
+    for (int gx = 0; gx <= 12; ++gx) for (int gy = 0; gy <= 8; ++gy)
+        for (int k = -1; k <= 1; ++k) { put(X0 + gx * Div + k, Y0 + gy * Div, rgb565(90, 90, 90)); put(X0 + gx * Div, Y0 + gy * Div + k, rgb565(90, 90, 90)); }
+    if (!published_.valid || published_.metadata.samples == 0) return;
+    const auto &m = published_.metadata;
+    const uint16_t colours[2] = {rgb565(250, 220, 40), rgb565(40, 220, 240)};
+    constexpr double CodesPerDiv = 80.0 / 3;
+    for (unsigned c = 0; c < 2; ++c) {
+        if (!m.channels[c].enabled) continue;
+        int lastY = -1;
+        for (int x = 0; x < 12 * Div; ++x) {
+            const uint32_t i = uint32_t(uint64_t(x) * m.samples / (12 * Div));
+            const int8_t code = int8_t(published_.words[i] >> (8 * c));
+            const int y = Y0 + 4 * Div - int(std::lround(code * Div / CodesPerDiv));
+            const int from = lastY < 0 ? y : std::min(lastY, y), to = lastY < 0 ? y : std::max(lastY, y);
+            for (int yy = from; yy <= to; ++yy) put(X0 + x, std::clamp(yy, Y0, Y0 + 8 * Div), colours[c]);
+            lastY = y;
+        }
+    }
+}
+
+// The data folders and one example of each kind of file the meter writes, so a host's file browser
+// has something to list, open and delete.
+bool SimBackend::seedStorage() {
+    if (options_.storage.empty()) return false;
+    for (const char *folder : {"", "/SCREENSHOTS", "/LOGS", "/CAPTURES", "/DECODE", "/FRA"})
+        if (mkdir((options_.storage + folder).c_str(), 0755) && errno != EEXIST) return false;
+    const auto write = [&](const char *name, const std::string &text) {
+        std::FILE *f = std::fopen((options_.storage + name).c_str(), "wb");
+        if (!f) return false;
+        const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
+        return std::fclose(f) == 0 && ok;
+    };
+    drawScreen();
+    std::string bmp(BmpImage::FileBytes, '\0');
+    BmpImage(screen_.data()).read(0, bmp.data(), bmp.size());
+    std::string capture = "time_s,ch1_v,ch2_v\n", log = "time_s,value,unit\n", fra = "frequency_hz,gain_db,phase_deg\n";
+    char line[96];
+    for (unsigned i = 0; i < 200; ++i) {
+        const double t = i * 1e-5;
+        std::snprintf(line, sizeof line, "%.6e,%.4f,%.4f\n", t, inputs_[0].clean(t, 0), inputs_[1].clean(t, 0));
+        capture += line;
+    }
+    for (unsigned i = 0; i < 20; ++i) { std::snprintf(line, sizeof line, "%u,%.4f,V\n", i, meterInputs_.voltsDc + 0.0002 * (i % 3)); log += line; }
+    for (unsigned i = 0; i <= 30; ++i) { // A 1 kHz RC low-pass.
+        const double f = 10 * std::pow(10.0, i / 10.0), x = f / 1000;
+        std::snprintf(line, sizeof line, "%.4g,%.3f,%.2f\n", f, -10 * std::log10(1 + x * x), -std::atan(x) * 180 / M_PI);
+        fra += line;
+    }
+    return write("/SCREENSHOTS/SCR00001.BMP", bmp) && write("/CAPTURES/CAP00001.CSV", capture) &&
+           write("/LOGS/DMM00001.CSV", log) && write("/FRA/FRA00001.CSV", fra);
+}
+
+uint32_t SimBackend::screenCapture() {
+    drawScreen();
+    screenTicket_ = nextTicket_++;
+    if (!nextTicket_) nextTicket_ = 1;
+    return screenTicket_;
+}
+
+size_t SimBackend::screenRead(uint32_t ticket, uint32_t at, uint8_t *out, size_t size) {
+    if (!ticket || ticket != screenTicket_ || screen_.empty()) return 0;
+    return BmpImage(screen_.data()).read(at, out, size);
 }
 } // namespace emu

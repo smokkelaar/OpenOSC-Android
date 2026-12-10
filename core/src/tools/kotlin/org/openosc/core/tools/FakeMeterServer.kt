@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *   --bind ADDR       address to listen on (default 127.0.0.1; 0.0.0.0 for a real phone)
  *   --log FILE        also append the log to FILE
  */
-private val HOT = setOf("WAV:SNAP", "WAV:FRAM?", "ACQ:STAT?", "ACQ:SETT?", "WAV:ENV?", "DMM:MEAS?", "DMM:FUNC?", "*OPC?", "SYST:ERR?")
+private val HOT = setOf("WAV:SNAP", "WAV:FRAM?", "ACQ:STAT?", "ACQ:SETT?", "WAV:ENV?", "DMM:MEAS?", "DMM:FUNC?", "*OPC?", "SYST:ERR?", "*CLS")
 private val TS = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
 private var logFile: File? = null
 

@@ -30,7 +30,14 @@ set(FIRMWARE_SOURCES
   src/acquisition/signal_band.cpp src/acquisition/measurements.cpp src/acquisition/frame.cpp
   src/acquisition/record_readouts.cpp src/acquisition/trigger_settings.cpp src/acquisition/analysis.cpp
   src/acquisition/record_moments.cpp src/acquisition/tone_estimate.cpp
-  src/platform/timer_plan.cpp src/dsp/sample_moments.cpp)
+  src/platform/timer_plan.cpp src/dsp/sample_moments.cpp
+  # SYSTem:SET through the firmware's own settings paths and settings.json parser.
+  src/settings/setting_paths.cpp src/settings/preferences_json.cpp src/settings/json_workspace.cpp
+  src/settings/json_input.cpp src/settings/instrument_json.cpp src/settings/instrument_preferences.cpp
+  src/settings/meter_appearance.cpp src/settings/color_value.cpp src/settings/scope_appearance.cpp
+  src/settings/scope_appearance_json.cpp src/i18n/catalog.cpp src/i18n/text.cpp src/i18n/utf8.cpp
+  # DISP:DATA?: the firmware's BMP header.
+  src/screenshot/bmp.cpp)
 list(TRANSFORM FIRMWARE_SOURCES PREPEND "${OPENOSC_FIRMWARE}/" REGEX "^src/")
 list(REMOVE_DUPLICATES FIRMWARE_SOURCES)
 

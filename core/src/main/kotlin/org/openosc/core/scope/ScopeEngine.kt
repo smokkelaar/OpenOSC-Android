@@ -173,8 +173,15 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
         class Query(val text: String, val result: (String?) -> Unit) : Control()
     }
 
+    /** Commands queued but not yet sent; a settings read while any are pending is stale. */
+    private val commandsPending = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** Commands sent so far: a settings read that a command overtook is stale too. */
+    @Volatile private var commandsSent = 0L
+
     private fun send(cmd: String, affectsWindow: Boolean = true) {
-        controls.trySend(Control.Cmd(cmd, affectsWindow))
+        commandsPending.incrementAndGet()
+        if (!controls.trySend(Control.Cmd(cmd, affectsWindow)).isSuccess) commandsPending.decrementAndGet()
     }
 
     /** Any SCPI command; settings are re-read afterwards. */
@@ -200,7 +207,11 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
 
     fun autoSetup() = send("AUT")
 
-    fun forceTrigger() = send("TFOR", affectsWindow = false)
+    /** Forces a trigger while armed; a stopped (held) record has nothing to force, as on the meter. */
+    fun forceTrigger() {
+        if (_status.value?.stopped == true) return
+        send("TFOR", affectsWindow = false)
+    }
 
     fun setTimeScale(seconds: Double) {
         val v = Ladders.nearest(seconds).coerceIn(Ladders.TIME_MIN, Ladders.TIME_MAX)
@@ -226,16 +237,19 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
         send("CHAN$ch:DISP ${if (on) "ON" else "OFF"}")
     }
 
+    /** Sets the V/div to the meter's range nearest [voltsPerDiv] (its table times the probe). */
     fun setChannelScale(ch: Int, voltsPerDiv: Double) {
-        val v = Ladders.nearest(voltsPerDiv).coerceIn(Ladders.VOLT_MIN, Ladders.VOLT_MAX)
+        val v = Ladders.nearestVolts(voltsPerDiv, probeOf(ch))
         optimisticChannel(ch) { it.copy(scale = v) }
         send("CHAN$ch:SCAL ${Units.scpi(v)}", affectsWindow = false)
     }
 
     fun stepChannelScale(ch: Int, dir: Int) {
         val cur = _settings.value?.channel(ch)?.scale ?: return
-        setChannelScale(ch, Ladders.step(cur, dir, Ladders.VOLT_MIN, Ladders.VOLT_MAX))
+        setChannelScale(ch, Ladders.stepVolts(cur, dir, probeOf(ch)))
     }
+
+    private fun probeOf(ch: Int): Double = _settings.value?.channel(ch)?.probe?.takeIf { it > 0 } ?: 1.0
 
     fun setChannelOffset(ch: Int, volts: Double) {
         val scale = _settings.value?.channel(ch)?.scale ?: 1.0
@@ -345,12 +359,20 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
             val c = pending.removeFirst()
             if (c is Control.Cmd) {
                 val next = pending.firstOrNull()
-                if (next is Control.Cmd && header(next.text) == header(c.text)) continue
+                if (next is Control.Cmd && header(next.text) == header(c.text)) {
+                    commandsPending.decrementAndGet()
+                    continue
+                }
             }
             try {
                 when (c) {
                     is Control.Cmd -> {
-                        session.command(c.text, checkError = true)
+                        try {
+                            session.command(c.text, checkError = true)
+                        } finally {
+                            commandsSent++
+                            commandsPending.decrementAndGet()
+                        }
                         settingsDirty = true
                         if (c.affectsWindow) {
                             recordDirty = true
@@ -389,6 +411,7 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
     }
 
     private suspend fun readSettings() {
+        val sentBefore = commandsSent
         var line = session.query("ACQ:SETT?")
         if (line == null || line == "NAN") {
             // Firmware without the grouped query: ask the fields one by one.
@@ -396,6 +419,12 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
             line = parts.joinToString("|")
         }
         val s = Parsers.parseSettings(line) ?: return
+        // Read before a command the user gave (or while one waits): it would undo the optimistic
+        // value until the next read. Read again after it, unless commands keep coming for 2 s.
+        if ((commandsPending.get() > 0 || commandsSent != sentBefore) && _settings.value != null && now() - lastSettingsMs < 2000) {
+            settingsDirty = true
+            return
+        }
         val old = _settings.value
         _settings.value = s
         lastSettingsMs = now()

@@ -2,6 +2,7 @@ package org.openosc.core.demo
 
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
+import org.openosc.core.scope.Ladders
 import org.openosc.core.scpi.Transport
 import java.io.ByteArrayOutputStream
 import java.util.Locale
@@ -1102,9 +1103,21 @@ class DemoInstrument(
                 if (!chOn[trigSource - 1]) trigSource = if (chOn[0]) 1 else 2
             }
             "COUP" -> if (query) reply(if (chAc[i]) "AC" else "DC") else chAc[i] = arg.uppercase().startsWith("AC")
-            "PROB" -> if (query) reply(num(chProbe[i])) else dArg()?.let { chProbe[i] = it }
+            // As the firmware: the range stays, so V/div and offset follow the probe factor.
+            "PROB" -> if (query) reply(num(chProbe[i])) else dArg()?.let {
+                if (it !in listOf(1.0, 10.0, 100.0)) {
+                    error(-222, "Data out of range")
+                } else {
+                    val ratio = it / chProbe[i]
+                    chProbe[i] = it
+                    chScale[i] *= ratio
+                    chOffset[i] *= ratio
+                }
+            }
+            // Only the meter's ranges (VoltageRanges times the probe); anything else is refused.
             "SCAL" -> if (query) reply(num(chScale[i])) else dArg()?.let {
-                if (it < 1e-3 || it > 1000) error(-222, "Data out of range") else chScale[i] = it
+                val mv = it / chProbe[i] * 1000
+                if (Ladders.VOLT_RANGES_MV.none { r -> abs(r - mv) <= 1e-6 * r }) error(-222, "Data out of range") else chScale[i] = it
             }
             "OFFS" -> if (query) reply(num(chOffset[i])) else dArg()?.let { chOffset[i] = it.coerceIn(-4 * chScale[i], 4 * chScale[i]) }
             "FCNT" -> reply(num(if (ch == 1) signalFrequency1 else signalFrequency2))

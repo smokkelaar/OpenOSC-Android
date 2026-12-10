@@ -38,6 +38,7 @@ class FirmwareEmulatorTest {
     private var process: Process? = null
     private var port = 0
     private var controlPort = 0
+    private lateinit var storage: File // The meter's /openosc for MMEM (empty at the start of each test).
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val output = StringBuffer()
 
@@ -47,7 +48,11 @@ class FirmwareEmulatorTest {
         assumeTrue("OPENOSC_EMULATOR not set: firmware emulator tests skipped", path != null && File(path).canExecute())
         port = freePort()
         controlPort = freePort()
-        val p = ProcessBuilder(path, "--bind", "127.0.0.1", "--port", "$port", "--control-port", "$controlPort", "--reenumerate-ms", "1500")
+        storage = java.nio.file.Files.createTempDirectory("openosc-card").toFile()
+        val p = ProcessBuilder(
+            path, "--bind", "127.0.0.1", "--port", "$port", "--control-port", "$controlPort", "--reenumerate-ms", "1500",
+            "--storage", storage.path,
+        )
             .redirectErrorStream(true).start()
         process = p
         Thread { p.inputStream.bufferedReader().forEachLine { output.append(it).append('\n') } }.apply { isDaemon = true }.start()
@@ -68,6 +73,7 @@ class FirmwareEmulatorTest {
         scope.cancel()
         process?.destroy()
         process?.waitFor()
+        if (::storage.isInitialized) storage.deleteRecursively()
     }
 
     private fun freePort(): Int = ServerSocket(0).use { it.localPort }
@@ -235,5 +241,193 @@ class FirmwareEmulatorTest {
         val scopeAgain = sessionWhenBack()
         assertTrue(scopeAgain.query("*IDN?")!!.startsWith("OpenOSC,DS1052,"))
         scopeAgain.close()
+    }
+
+    /** Collects the instrument errors the session's checked commands meet. */
+    private fun errorsOf(s: ScpiSession): MutableList<String> {
+        val out = java.util.Collections.synchronizedList(ArrayList<String>())
+        scope.launch { s.errors.collect { out += it } }
+        return out
+    }
+
+    /**
+     * Every scope control the app has, as the app sends it, is taken by the firmware's engine:
+     * no -222 for a V/div the meter lacks, no -224 for a word it does not know.
+     */
+    @Test
+    fun everyScopeControlIsTakenByTheFirmware() = runBlocking {
+        val s = tracedSession()
+        val errors = errorsOf(s)
+        val engine = ScopeEngine(s, scope)
+        engine.start()
+        expect("a frame", 5000) { engine.frame.first { it != null } }
+        suspend fun step(block: () -> Unit) {
+            block()
+            delay(60) // One at a time: a burst of the same setting collapses to its newest value.
+        }
+        suspend fun settled(what: String, check: (org.openosc.core.model.ScopeSettings) -> Boolean) =
+            expect(what, 5000) { engine.settings.first { it != null && check(it) } }
+
+        // The vertical ranges: the meter's table at x1 and x10, and steps past both ends.
+        for (probe in listOf(1.0, 10.0)) {
+            step { engine.setProbe(1, probe) }
+            settled("probe x$probe") { it.channel(1).probe == probe }
+            for (v in org.openosc.core.scope.Ladders.voltRanges(probe)) {
+                step { engine.setChannelScale(1, v) }
+                settled("CH1 at $v V/div") { kotlin.math.abs(it.channel(1).scale / v - 1) < 1e-6 }
+            }
+            repeat(12) { step { engine.stepChannelScale(1, -1) } }
+            repeat(12) { step { engine.stepChannelScale(1, +1) } }
+        }
+        step { engine.setProbe(1, 1.0) }
+        step { engine.setChannelScale(1, 0.01) } // Below the table: its first step.
+        settled("CH1 at 20 mV/div") { it.channel(1).scale == 0.02 }
+        step { engine.setChannelScale(1, 0.5) }
+        step { engine.setChannelOffset(1, 1.0) }
+        step { engine.setChannelOffset(1, -9.0) } // Held at four divisions.
+        step { engine.setChannelOffset(1, 0.0) }
+        step { engine.setCoupling(1, true) }
+        step { engine.setCoupling(1, false) }
+        step { engine.setChannelEnabled(2, false) }
+        step { engine.setChannelEnabled(2, true) }
+
+        // Time base and trigger.
+        for (t in listOf(10e-9, 1e-6, 1e-3, 0.1)) step { engine.setTimeScale(t) }
+        repeat(3) { step { engine.stepTimeScale(-1) } }
+        step { engine.setTimeScale(1e-3) }
+        step { engine.setTriggerPosition(12.5) }
+        step { engine.setTriggerPosition(50.0) }
+        step { engine.setTriggerSource(2) }
+        step { engine.setTriggerSource(1) }
+        step { engine.setTriggerSlope(false) }
+        step { engine.setTriggerSlope(true) }
+        step { engine.setTriggerLevel(0.25) }
+        step { engine.setNoiseReject(false) }
+        step { engine.setNoiseReject(true) }
+        for (mode in listOf("PULS", "RUNT", "SLOP")) {
+            step { engine.setTriggerMode(mode) }
+            for (w in listOf("ANY", "LESS", "GRE", "INS", "OUTS")) step { engine.setTriggerWhen(w) }
+            step { engine.setTriggerTimeLow(10e-6) }
+            step { engine.setTriggerTimeHigh(100e-6) }
+            step { engine.setTriggerLevelLow(-0.2) }
+            step { engine.setTriggerLevelHigh(0.5) }
+            step { engine.setTriggerPolarity(false) }
+            step { engine.setTriggerPolarity(true) }
+        }
+        step { engine.setTriggerMode("VID") }
+        for (c in listOf("TRIG:VID:STAN NTSC", "TRIG:VID:STAN PAL", "TRIG:VID:SYNC ODD", "TRIG:VID:SYNC EVEN", "TRIG:VID:SYNC ALIN",
+            "TRIG:VID:SYNC LINE", "TRIG:VID:LINE 23", "TRIG:VID:SYNC FIEL")) step { engine.command(c) }
+        step { engine.setTriggerMode("EDGE") }
+        for (sw in listOf(org.openosc.core.model.Sweep.NORMAL, org.openosc.core.model.Sweep.AUTO)) step { engine.setSweep(sw) }
+        step { engine.setRoll(false) }
+        step { engine.setRoll(true) }
+        step { engine.setMemoryDepth(2048) }
+        step { engine.setMemoryDepth(32768) }
+
+        // Acquisition keys. Force only while armed: a held record has nothing to force.
+        step { engine.single() }
+        delay(300)
+        step { engine.forceTrigger() }
+        step { engine.stopAcquisition() }
+        expect("stopped", 5000) { engine.status.first { it != null && it.stopped } }
+        step { engine.forceTrigger() }
+        step { engine.run() }
+        step { engine.autoSetup() }
+        delay(2000) // AutoSetup holds the scope for about 1.5 s.
+        step { engine.setTriggerLevel(0.0) }
+        delay(500)
+        assertEquals(emptyList(), errors.toList(), "refused:\n" + errors.joinToString("\n") + "\n" + traffic.takeLast(40).joinToString("\n"))
+        engine.stop()
+    }
+
+    /** The ZT703S generator: DAC level presets (no volts), and a refused setting says so and stays. */
+    @Test
+    fun generatorFollowsTheInstrument() = runBlocking {
+        val s = tracedSession()
+        val errors = errorsOf(s)
+        val g = org.openosc.core.gen.GeneratorControl(s, scope)
+        g.refresh()
+        expect("the generator's model", 5000) { g.hasAmplitude.first { it != null } }
+        assertEquals(false, g.hasAmplitude.value)
+        val st = expect("the generator state", 5000) { g.state.first { it.level != null } }
+        assertEquals("DED", st.level)
+        assertEquals(null, st.amplitude)
+
+        g.setLevelProfile("LOW")
+        expect("the Low preset", 5000) { g.state.first { it.level == "LOW" } }
+        g.setFrequency(10e6) // Beyond the DAC's sine.
+        val refused = expect("the refusal", 5000) { g.message.first { it != null } }!!
+        assertTrue(refused.contains("-222"), refused)
+        expect("the frequency read back", 5000) { g.state.first { it.frequency == 1000.0 } }
+        g.setShape(org.openosc.core.gen.GenShape.SQUARE)
+        g.setDuty(25.0)
+        expect("the refusal replaced", 5000) { g.message.first { it == null } }
+        expect("a 25 % square", 5000) { g.state.first { it.shape == org.openosc.core.gen.GenShape.SQUARE && it.duty == 25.0 } }
+        g.setOutput(true)
+        expect("the output on", 5000) { g.state.first { it.output } }
+        assertEquals(emptyList(), errors.toList())
+    }
+
+    /** The meter's files: listed in pages, read as blocks (a .GZ unpacked) and deleted. */
+    @Test
+    fun filesOnTheMetersCard() = runBlocking {
+        val logs = File(storage, "LOGS").apply { mkdirs() }
+        val captures = File(storage, "CAPTURES").apply { mkdirs() }
+        val csv = (0 until 400).joinToString("\n", postfix = "\n") { "$it,${5.0 + it * 1e-4},V" }.toByteArray()
+        File(logs, "DMM00001.CSV").writeBytes(csv)
+        File(logs, "DMM00002.TMP").writeBytes(csv) // Still being written: not listed.
+        java.util.zip.GZIPOutputStream(File(captures, "CAP00001.CSV.GZ").outputStream()).use { it.write(csv) }
+        for (i in 1..30) File(captures, "CAP%05d.CSV".format(i + 1)).writeText("t,v\n$i,1\n")
+        val files = org.openosc.core.files.FileStore(session())
+
+        val log = files.list("LOGS")
+        assertEquals(listOf("DMM00001.CSV"), log.map { it.name })
+        assertEquals(csv.size.toLong(), log.single().size)
+        assertTrue(files.download(log.single())!!.contentEquals(csv))
+        // More names than one reply holds: the app pages through them.
+        val caps = files.list("CAPTURES")
+        assertEquals(31, caps.size)
+        val gz = caps.single { it.gzip }
+        assertTrue(files.download(gz)!!.contentEquals(csv))
+        assertEquals(null, files.delete(log.single()))
+        assertEquals(emptyList(), files.list("LOGS"))
+        assertTrue(files.delete(log.single())!!.startsWith("-256"), "a second delete finds nothing")
+        assertEquals(emptyList(), files.list("DECODE"))
+    }
+
+    /** DISP:DATA? gives the firmware's 320 x 240 BMP; a settings backup reads and writes back. */
+    @Test
+    fun screenshotAndSettingsBackup() = runBlocking {
+        val s = session()
+        val bmp = org.openosc.core.device.Screenshot.capture(s)!!
+        assertEquals(66 + 320 * 240 * 2, bmp.size)
+        assertEquals("BM", String(bmp, 0, 2, Charsets.ISO_8859_1))
+
+        val backup = org.openosc.core.device.SettingsBackup
+        val values = backup.read(s)
+        assertEquals("65", values["display.brightness"])
+        assertTrue(values.size >= 30, "settings: ${values.keys}")
+        val changed = LinkedHashMap(values).apply { put("display.brightness", "40") }
+        val refused = backup.write(s, changed)
+        // Remote keeps the run mode (SYST:CORE); everything else is taken back as it was read.
+        assertTrue(refused.all { it.startsWith("scope.run_mode:") }, "refused: $refused")
+        assertEquals("40", s.query("SYST:SET? \"display.brightness\""))
+        s.close()
+    }
+
+    /** Temperature is chosen at the meter (the firmware refuses it by remote); the thermocouple type is not. */
+    @Test
+    fun temperatureIsLeftToTheMeter() = runBlocking {
+        val s = tracedSession()
+        val meter = MeterControl(s, scope)
+        meter.start()
+        expect("a reading", 5000) { meter.reading.first { it?.value != null } }
+        meter.select(MeterFunction.TEMP)
+        assertTrue(meter.error.value!!.contains("meter's own function key"), meter.error.value)
+        assertTrue(traffic.none { it.contains("CONF:TEMP") }, "nothing sent")
+        meter.setThermocouple("J")
+        expect("type J on the meter", 5000) { while (s.query("SYST:DMM:TEMP:TYPE?") != "J") delay(100) }
+        assertTrue(meter.error.value?.startsWith("Thermocouple") != true, "${meter.error.value}")
+        meter.stop()
     }
 }

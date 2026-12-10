@@ -174,9 +174,9 @@ object PhoneSweepMath {
      * A better V/div for a trace, or null when it is fine: clipped or above 8.6 divisions
      * peak-to-peak goes up, below 3 divisions goes down, aiming at about 7 divisions.
      */
-    fun rangeFor(t: Trace): Double? {
+    fun rangeFor(t: Trace, probe: Double = 1.0): Double? {
         val vdiv = t.pre.voltsPerDiv
-        if (clipped(t)) return Ladders.step(vdiv, +2, Ladders.VOLT_MIN, Ladders.VOLT_MAX).takeIf { it > vdiv * 1.01 }
+        if (clipped(t)) return Ladders.stepVolts(vdiv, +2, probe).takeIf { it > vdiv * 1.01 }
         val x = samples(t)
         var lo = Float.MAX_VALUE
         var hi = -Float.MAX_VALUE
@@ -186,9 +186,7 @@ object PhoneSweepMath {
         }
         val pp = (hi - lo) / vdiv
         if (pp in 3.0..8.6) return null
-        val want = (hi - lo) / 7.0
-        var s = Ladders.VOLT_MIN
-        while (s < want && s < Ladders.VOLT_MAX) s = Ladders.step(s, +1, Ladders.VOLT_MIN, Ladders.VOLT_MAX)
+        val s = Ladders.voltsAtLeast((hi - lo) / 7.0, probe)
         return s.takeIf { abs(it / vdiv - 1) > 0.01 }
     }
 
@@ -712,7 +710,7 @@ class PhoneSweep(
                     // The acoustic sweep leaves CH2 free; only CH1 (the drive) needs a range.
                     if (tries < 5) for (ch in if (plan.mode == SweepMode.ACOUSTIC) 1..1 else 1..2) {
                         val t = frames.last().trace(ch) ?: continue
-                        PhoneSweepMath.rangeFor(t)?.let { v ->
+                        PhoneSweepMath.rangeFor(t, engine.settings.value?.channel(ch)?.probe ?: 1.0)?.let { v ->
                             engine.setChannelScale(ch, v)
                             changed = true
                         }

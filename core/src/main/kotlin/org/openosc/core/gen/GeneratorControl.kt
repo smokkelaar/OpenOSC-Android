@@ -25,22 +25,52 @@ data class GeneratorState(
     val amplitude: Double? = null,
     val duty: Double? = null,
     val output: Boolean = false,
+    /** ZT703S output level preset: DED, LOW, HIGH or CUST (null on the ZT706S, which sets volts). */
+    val level: String? = null,
 )
 
-/** The meter's signal generator: SOUR:FUNC, SOUR:FREQ, SOUR:VOLT, SOUR:PULS:DCYC and OUTP. */
+/**
+ * The meter's signal generator: SOUR:FUNC, SOUR:FREQ, SOUR:PULS:DCYC and OUTP, plus the level:
+ * the ZT703S's DAC presets (SOUR:LEV:PROF, `GEN=DAC` in SYST:CAP?) or the ZT706S module's volts
+ * (SOUR:VOLT, `GEN=SERIAL`). The firmware refuses the other model's command with -241.
+ */
 class GeneratorControl(private val session: ScpiSession, private val scope: CoroutineScope) {
     private val _state = MutableStateFlow(GeneratorState())
     val state: StateFlow<GeneratorState> = _state
 
+    private val _hasAmplitude = MutableStateFlow<Boolean?>(null)
+
+    /** True when the generator sets its amplitude in volts (ZT706S); null until known. */
+    val hasAmplitude: StateFlow<Boolean?> = _hasAmplitude
+
+    private val _message = MutableStateFlow<String?>(null)
+
+    /** Why the last setting was not taken (the meter keeps what it had), or null. */
+    val message: StateFlow<String?> = _message
+
+    private suspend fun amplitudeInVolts(): Boolean {
+        _hasAmplitude.value?.let { return it }
+        val cap = session.query("SYST:CAP?") ?: return false
+        val gen = Regex("(?:^|,)GEN=([A-Z]+)").find(cap.uppercase())?.groupValues?.get(1)
+        // Firmware before GEN= in SYST:CAP?: the ZT703S is the DAC one.
+        val volts = gen?.let { it != "DAC" } ?: !Regex("MODEL=[^,]*703").containsMatchIn(cap.uppercase())
+        _hasAmplitude.value = volts
+        return volts
+    }
+
     fun refresh() {
-        scope.launch {
-            val shape = GenShape.parse(session.query("SOUR:FUNC?")) ?: _state.value.shape
-            val freq = Parsers.num(session.query("SOUR:FREQ?")) ?: _state.value.frequency
-            val amp = Parsers.num(session.query("SOUR:VOLT?"))
-            val duty = Parsers.num(session.query("SOUR:PULS:DCYC?"))
-            val out = Parsers.bool(session.query("OUTP?")) ?: false
-            _state.value = GeneratorState(shape, freq, amp, duty, out)
-        }
+        scope.launch { refreshNow() }
+    }
+
+    private suspend fun refreshNow() {
+        val volts = amplitudeInVolts()
+        val shape = GenShape.parse(session.query("SOUR:FUNC?")) ?: _state.value.shape
+        val freq = Parsers.num(session.query("SOUR:FREQ?")) ?: _state.value.frequency
+        val amp = if (volts) Parsers.num(session.query("SOUR:VOLT?")) else null
+        val level = if (volts) null else levelName(session.query("SOUR:LEV:PROF?"))
+        val duty = Parsers.num(session.query("SOUR:PULS:DCYC?"))
+        val out = Parsers.bool(session.query("OUTP?")) ?: false
+        _state.value = GeneratorState(shape, freq, amp, duty, out, level)
     }
 
     fun setShape(shape: GenShape) = set({ it.copy(shape = shape) }, "SOUR:FUNC ${shape.scpi}")
@@ -54,12 +84,7 @@ class GeneratorControl(private val session: ScpiSession, private val scope: Coro
     fun setOutput(on: Boolean) = set({ it.copy(output = on) }, "OUTP ${if (on) "ON" else "OFF"}")
 
     /** ZT703S output level preset: DED (dedicated), LOW, HIGH or CUST (custom DAC codes). */
-    fun setLevelProfile(profile: String) {
-        scope.launch {
-            val errs = session.commandResult("SOUR:LEV:PROF $profile")
-            _arbMessage.value = errs.firstOrNull()?.let { "Level profile: $it" }
-        }
-    }
+    fun setLevelProfile(profile: String) = set({ it.copy(level = profile) }, "SOUR:LEV:PROF $profile")
 
     private val _arbMessage = MutableStateFlow<String?>(null)
 
@@ -178,10 +203,40 @@ class GeneratorControl(private val session: ScpiSession, private val scope: Coro
     }
 
     private fun set(change: (GeneratorState) -> GeneratorState, cmd: String) {
-        _state.value = change(_state.value)
+        val before = _state.value
+        _state.value = change(before)
         scope.launch {
-            session.command(cmd, checkError = true)
-            refresh()
+            val errs = session.commandResult(cmd)
+            _message.value = errs.firstOrNull()?.let { refusal(cmd, it, before) }
+            refreshNow()
+        }
+    }
+
+    companion object {
+        /** SOUR:LEV:PROF? answers Dedicated, Low, High or Custom. */
+        fun levelName(reply: String?): String? {
+            val u = reply?.trim()?.trim('"')?.uppercase() ?: return null
+            return listOf("DED", "LOW", "HIGH", "CUST").firstOrNull { u.startsWith(it) }
+        }
+
+        /** A refused setting in plain words; the meter keeps what it had. */
+        fun refusal(cmd: String, error: String, before: GeneratorState): String {
+            val code = error.substringBefore(',').trim().toIntOrNull()
+            val what = when {
+                cmd.startsWith("SOUR:FREQ") -> "That frequency is outside what the generator plays as ${before.shape.label.lowercase()}"
+                cmd.startsWith("SOUR:FUNC") -> "The generator cannot switch to that waveform at ${Units.format(before.frequency, "Hz", 4)}"
+                cmd.startsWith("SOUR:PULS") -> "That duty cycle is outside what this frequency allows"
+                cmd.startsWith("SOUR:VOLT") -> "That amplitude is outside what this waveform and frequency allow"
+                cmd.startsWith("SOUR:LEV") -> "The meter did not take that output level"
+                cmd.startsWith("OUTP") -> "The meter did not switch the output"
+                else -> "The meter refused $cmd"
+            }
+            val why = when (code) {
+                -221 -> " with the other settings as they are"
+                -241 -> " (this model has no such control)"
+                else -> ""
+            }
+            return "$what$why. It kept its setting ($error)."
         }
     }
 }
