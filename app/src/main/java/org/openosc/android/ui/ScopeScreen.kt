@@ -869,6 +869,8 @@ private fun MeasurePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Un
     val limits by vm.trendLimits.collectAsState()
     val limitStats by vm.limitStats.collectAsState()
     var histogram by remember { mutableStateOf(false) }
+    var saveNote by remember { mutableStateOf<String?>(null) }
+    val saveCsv = rememberSaveFile("text/csv") { saveNote = it }
     Panel("Measurements (all samples, on the phone)", onClose) {
         SwitchRow("Show on the plot", view.showMeasurements) { v -> vm.updateView { it.copy(showMeasurements = v) } }
         SectionTitle("Follow one measurement over time")
@@ -893,6 +895,15 @@ private fun MeasurePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Un
                 )
                 SwitchRow("Histogram (jitter, noise, two states)", histogram) { histogram = it }
                 if (histogram) TrendHistogram(vals, t.measurement.unit, Modifier.fillMaxWidth().height(90.dp))
+                ActionButton("Export CSV") {
+                    val head = "time_iso,seconds,${chName(t.channel)}_${t.measurement.name.lowercase()}_${t.measurement.unit.ifEmpty { "value" }}\n"
+                    val start = trend.first().first
+                    val body = trend.joinToString("\n") { (ms, v) ->
+                        "${java.time.Instant.ofEpochMilli(ms)},${"%.3f".format(java.util.Locale.ROOT, (ms - start) / 1000.0)},$v"
+                    }
+                    saveCsv("openosc-trend-${stamp()}.csv", (head + body + "\n").toByteArray())
+                }
+                saveNote?.let { Text(it, color = Palette.textDim, fontSize = 11.sp) }
             } else {
                 Text("Collecting…", color = Palette.textDim, fontSize = 12.sp)
             }

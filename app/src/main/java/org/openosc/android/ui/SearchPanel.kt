@@ -45,6 +45,8 @@ internal fun SearchPanel(vm: AppViewModel, p: ProcessedFrame?, stopped: Boolean,
     var limitText by rememberSaveable { mutableStateOf("") }
     var levelText by rememberSaveable { mutableStateOf("") }
     var current by remember { mutableIntStateOf(-1) }
+    var saveNote by remember { mutableStateOf<String?>(null) }
+    val saveCsv = rememberSaveFile("text/csv") { saveNote = it }
     DisposableEffect(Unit) { onDispose { vm.searchMarks.value = emptyList<Pair<Double, Double?>>() to -1 } }
     Panel("Search the record", onClose) {
         ChoiceRow(null, EventSearch.Kind.entries.toList(), kind, { it.label }) {
@@ -138,12 +140,19 @@ internal fun SearchPanel(vm: AppViewModel, p: ProcessedFrame?, stopped: Boolean,
             vm.localWindow.value = (centre - newSpan / 2) to (centre + newSpan / 2)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            SmallButton("CSV") {
+                val head = "n,time_s,${widthName.lowercase()}_s,peak_v\n"
+                val body = events.withIndex().joinToString("\n") { (i, e) -> "${i + 1},${e.t},${e.width ?: ""},${e.peak ?: ""}" }
+                saveCsv("openosc-search-${stamp()}.csv", (head + body + "\n").toByteArray())
+            }
+            Spacer(Modifier.width(6.dp))
             SmallButton("◀") { go(if (current < 0) events.size - 1 else current - 1) }
             Spacer(Modifier.width(6.dp))
             SmallButton("▶") { go(current + 1) }
             Spacer(Modifier.width(10.dp))
             Text(if (current < 0) "tap a match to go there" else "${current + 1} of ${events.size}", color = Palette.textDim, fontSize = 12.sp)
         }
+        saveNote?.let { Text(it, color = Palette.textDim, fontSize = 11.sp) }
         Column {
             for (i in 0 until minOf(events.size, LISTED)) {
                 val e = events[i]
