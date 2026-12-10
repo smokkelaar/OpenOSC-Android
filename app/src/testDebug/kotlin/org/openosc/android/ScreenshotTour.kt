@@ -244,6 +244,15 @@ class ScreenshotTour {
         waitFor(15000, "the mains verdict") { compose.onAllNodesWithText("Crest factor").fetchSemanticsNodes().isNotEmpty() }
         settle(2000)
         shot("10h-scope-mains")
+        // A brushless motor with a shorted turn in phase A.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Brushless motor (back-EMF)").performScrollTo().performClick()
+        compose.onNodeWithText("Shorted turn").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("14")
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the motor verdict") { compose.onAllNodesWithText("phase A is weakest", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10i-scope-motor")
         compose.onNodeWithText("Close").performClick()
         // Search: one capture with a glitch on the 1 kHz sine; pulses above 1.5 V find it.
         val en = vm.engine.value!!

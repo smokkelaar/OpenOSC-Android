@@ -96,6 +96,10 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   starts too early, resets or confuses chips), the overshoot, the time to settle within 2 %,
   a rail that had not discharged before the start (no power-on reset), the levels against the
   nominal ones, and the order and delay between the two rails.
+- Brushless motors (drones, RC, e-bikes, fans) spun by hand or with a drill, off their
+  controller: the three line voltages of the back-EMF from two channels, the rpm and KV (with
+  the magnet poles), the waveform's shape, and the balance of the windings, naming the phase
+  with a shorted turn or a weak magnet.
 - Mains quality through a small transformer (never on the mains itself): the frequency (to
   the millihertz with a calibrated time base), the voltage, the crest factor and the harmonics
   up to the 40th with the THD, each against the EN 50160 limits; a flat-topped wave points at
@@ -187,7 +191,7 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 
 **Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
 files, settings, parts on the component tester, and a filter, a woofer and other parts for
-the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, an I²C clock with weak or strong pull-ups, a board switching on its 3.3 and 1.8 V rails, a 1 MHz clock with spread spectrum or jitter, a 230/12 V mains transformer, a car battery, injectors and lambda sensors for the car checks, and a UART,
+the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, an I²C clock with weak or strong pull-ups, a board switching on its 3.3 and 1.8 V rails, a 1 MHz clock with spread spectrum or jitter, a 230/12 V mains transformer, a 14-pole brushless motor, a car battery, injectors and lambda sensors for the car checks, and a UART,
 CAN or LIN bus on CH2 for the decoders), so the whole app can be tried without a meter.
 
 ## Connecting

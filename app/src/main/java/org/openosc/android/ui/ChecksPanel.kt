@@ -111,6 +111,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:I2C OFF")
                 e.command("DEMO:RAILS OFF")
                 e.command("DEMO:MAINS OFF")
+                e.command("DEMO:MOTOR OFF")
             }
         }
     }
@@ -173,6 +174,11 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                         }
                     }
                 }
+                CheckKind.MOTOR -> {
+                    val a = p?.traces?.get(1)
+                    val b = p?.traces?.get(2)
+                    remember(p, nominal) { org.openosc.core.analysis.MotorCheck.check(a?.samples(), b?.samples(), a?.dt ?: 0.0, nominal?.toInt()) }
+                }
                 CheckKind.MAINS -> {
                     val t = p?.traces?.get(1)
                     remember(p, nominalText) { org.openosc.core.analysis.MainsQuality.check(t?.samples(), t?.dt ?: 0.0, setupNominal) }
@@ -225,6 +231,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:I2C OFF")
                 e.command("DEMO:RAILS OFF")
                 e.command("DEMO:MAINS OFF")
+                e.command("DEMO:MOTOR OFF")
             }
             demoRc = false
             demoCar = null
@@ -242,7 +249,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             return@Panel
         }
         Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
-        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP || k == CheckKind.MAINS) {
+        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP || k == CheckKind.MAINS || k == CheckKind.MOTOR) {
             OutlinedTextField(
                 value = nominalText,
                 onValueChange = { nominalText = it },
@@ -257,6 +264,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                             CheckKind.I2C -> "Pull-up resistor (optional), e.g. 4.7k"
                             CheckKind.POWERUP -> "Rail voltages (optional), e.g. 3.3/1.8"
                             CheckKind.MAINS -> "Transformer ratio, mains over secondary, e.g. 230/12"
+                            CheckKind.MOTOR -> "Magnet poles, e.g. 14 (12N14P)"
                             CheckKind.LIGHT -> "Dark level in volts (optional), if the covered sensor does not read 0 V"
                             else -> "Resistor (optional), e.g. 10k: gives C = τ/R"
                         },
@@ -296,6 +304,13 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             ChoiceRow("Demo bus (100 kHz, 200 pF)", names.keys.toList(), demoSignal ?: "", { names[it] ?: it }, Palette.ok) { m ->
                 demoSignal = m
                 e.command("DEMO:I2C $m")
+            }
+        }
+        if (demo && k == CheckKind.MOTOR) {
+            val names = mapOf("GOOD" to "Healthy motor", "SHORT" to "Shorted turn")
+            ChoiceRow("Demo motor (14 poles, 3000 rpm)", names.keys.toList(), demoSignal ?: "", { names[it] ?: it }, Palette.ok) { m ->
+                demoSignal = m
+                e.command("DEMO:MOTOR $m")
             }
         }
         if (demo && k == CheckKind.MAINS) {

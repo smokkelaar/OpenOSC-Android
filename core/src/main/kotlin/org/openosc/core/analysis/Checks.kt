@@ -75,6 +75,10 @@ enum class CheckKind(val title: String, val hint: String, val car: Boolean = fal
         "Cable length (TDR)",
         "The generator's square through a 50 Ω resistor into the cable; CH1 on the cable's input. The echo from the far end gives its length and whether it is open or shorted; the length is averaged over frames, and ETS (Display) gives finer steps.",
     ),
+    MOTOR(
+        "Brushless motor (back-EMF)",
+        "Motor off its controller. CH1 on phase A, CH2 on phase B, both grounds on phase C; spin it by hand or with a drill. Enter the magnet poles (14 for a 12N14P outrunner) for the rpm and KV. Shows whether the three windings are balanced.",
+    ),
     MAINS(
         "Mains quality (transformer)",
         "Never put the probes on the mains: use a small mains transformer (an AC-output plug-in adapter, 9–12 V AC) on CH1 and enter its ratio, e.g. 230/12. Gives the frequency, voltage, crest factor and harmonics against EN 50160.",
@@ -136,6 +140,8 @@ object Checks {
             ac = false, voltsPerDiv = 2.0, secondsPerDiv = 0.2, triggerLevel = 11.0, triggerRising = false,
             single = true, triggerPositionPercent = 10.0, offset = -8.0,
         )
+        // 100 ms on screen: a few cycles of a hand spin, dozens from a drill; ±4 V.
+        CheckKind.MOTOR -> CheckSetup(ac = false, voltsPerDiv = 1.0, secondsPerDiv = 10e-3, triggerLevel = 0.0, offset = 0.0, both = true)
         // Ten cycles of 50 Hz on screen; the transformer's peak (17 V for 230/12) within four divisions.
         CheckKind.MAINS -> {
             val peak = 325.0 / (nominal ?: 19.17)
