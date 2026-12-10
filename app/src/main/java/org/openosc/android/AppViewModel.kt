@@ -37,6 +37,9 @@ import org.openosc.core.analysis.ProcessingOptions
 import org.openosc.core.bode.BodeControl
 import org.openosc.core.bode.PhoneSweep
 import org.openosc.core.scope.Units
+import org.openosc.core.share.LiveServer
+import org.openosc.core.share.LiveSnapshot
+import org.openosc.core.share.LiveTrace
 import org.openosc.core.dmm.Speech
 import org.openosc.core.testplan.StepKind
 import org.openosc.core.testplan.StepResult
@@ -125,6 +128,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** A guided test procedure in progress; [version] changes with every step so the UI follows. */
     class TestRunView(val run: TestRun, val version: Int)
     val testPlanText = MutableStateFlow(prefs.getString("testPlan", null) ?: TestPlanText.EXAMPLE)
+    /** Addresses of the live page while it is shared to browsers on the network, else empty. */
+    val liveUrls = MutableStateFlow<List<String>>(emptyList())
+    private var liveServer: LiveServer? = null
     private val _testRun = MutableStateFlow<TestRunView?>(null)
     val testRun: StateFlow<TestRunView?> = _testRun
     private var testJob: Job? = null
@@ -426,6 +432,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() {
         connectJob?.cancel()
+        setLiveShare(false)
         assistant.detach()
         _generator.value?.stopSweep()
         _bode.value?.stop()
@@ -596,6 +603,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
+    // ------------------------------------------------------------------ live view in a browser
+
+    fun setLiveShare(on: Boolean) {
+        if (on) {
+            val srv = liveServer ?: LiveServer({ liveSnapshot() }).also { liveServer = it }
+            val port = try {
+                srv.start(8080)
+            } catch (e: Exception) {
+                appendLog("! live view: ${e.message}")
+                return
+            }
+            liveUrls.value = LiveServer.localAddresses().map { "http://$it:$port${srv.path}" }
+                .ifEmpty { listOf("http://<phone address>:$port${srv.path} (join a Wi-Fi network or turn on the hotspot)") }
+        } else {
+            liveServer?.stop()
+            liveServer = null
+            liveUrls.value = emptyList()
+        }
+    }
+
+    fun liveRequests(): Long = liveServer?.requests ?: 0
+
+    /** The latest frame and readings for the browser (called on the server's threads). */
+    private fun liveSnapshot(): LiveSnapshot? {
+        val p = _processed.value ?: return null
+        val s = _engine.value?.settings?.value
+        val info = _engine.value?.info?.value
+        val math = org.openosc.core.analysis.MATH_CHANNEL
+        val colors = mapOf(1 to "#FFD54F", 2 to "#4DD0E1", math to "#F06292")
+        val traces = p.traces.toSortedMap().mapNotNull { (ch, t) ->
+            val isMath = ch == math
+            val cs = if (!isMath && ch in 1..2) s?.channel(ch) else null
+            if (cs?.enabled == false) return@mapNotNull null
+            val vdiv = if (isMath) {
+                p.measurements[ch]?.get(Measurement.VPP)?.let { org.openosc.core.scope.Ladders.nearest(kotlin.math.max(it / 6.0, 1e-3)) } ?: 1.0
+            } else {
+                cs?.scale ?: 1.0
+            }
+            LiveTrace(if (isMath) "MATH" else "CH$ch", colors[ch] ?: "#9E9E9E", t.t0, t.dt, t.samples(), vdiv, cs?.offset ?: 0.0)
+        }
+        val reading = _meter.value?.reading?.value?.takeIf { System.currentTimeMillis() - it.atMs < 3000 }
+        val meterText = reading?.let { r -> (if (r.overload) "OL" else Units.format(r.value, r.function?.unit ?: "", 5)) + "  " + (r.function?.label ?: "") }
+        val lines = p.measurements.toSortedMap().filterKeys { it in 1..2 }.map { (ch, m) ->
+            "CH$ch  " + listOf(Measurement.FREQ, Measurement.VPP, Measurement.RMS, Measurement.MEAN, Measurement.DUTY)
+                .joinToString("   ") { "${it.label} ${Units.format(m[it], it.unit, 4)}" }
+        }
+        val span = s?.let { ScopeEngine.screenSpan(it) }
+        return LiveSnapshot("OpenOSC live · ${info?.model?.ifEmpty { null } ?: "scope"}", traces, s?.timeScale, span?.first, meterText, lines)
+    }
+
     // ------------------------------------------------------------------ guided test procedure
 
     fun setTestPlanText(text: String) {
@@ -674,6 +731,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun longMeasurementStatus(): String? {
         if (connection.value !is Connection.Connected) return null
         _testRun.value?.run?.takeIf { !it.done }?.let { r -> return "Test procedure: step ${r.index + 1} of ${r.plan.steps.size} · ${r.current?.name}" }
+        if (liveServer?.running == true) return "Live view shared to a browser"
         val sweep = _phoneSweep.value?.state?.value
         if (sweep?.running == true) {
             return "Sweep: point ${sweep.step} of ${sweep.total}" + (sweep.currentHz?.let { " at ${Units.format(it, "Hz", 3)}" } ?: "")

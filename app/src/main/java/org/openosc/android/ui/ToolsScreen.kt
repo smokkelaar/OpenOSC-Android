@@ -63,6 +63,7 @@ fun ToolsScreen(vm: AppViewModel) {
         ScreenHeader("Tools", vm)
         DeviceCard(vm)
         TestProcedureCard(vm)
+        LiveShareCard(vm)
         HelpCard()
         ScreenshotCard(vm)
         FilesCard(vm)

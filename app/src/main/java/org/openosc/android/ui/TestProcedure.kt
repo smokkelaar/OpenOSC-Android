@@ -191,3 +191,36 @@ fun TestProcedureCard(vm: AppViewModel) {
         }
     }
 }
+
+/**
+ * The live scope and meter in any browser on the same network (laptop, projector, a
+ * colleague's phone), while the phone keeps the link to the meter.
+ */
+@Composable
+fun LiveShareCard(vm: AppViewModel) {
+    val urls by vm.liveUrls.collectAsState()
+    Card("Show on a computer") {
+        Text(
+            "Serves the live trace, measurements and meter reading as a web page on the local network. Open the address in a browser " +
+                "on the same Wi-Fi or on the phone's hotspot. Read-only; the key in the address keeps strangers out.",
+            color = Palette.textDim,
+            fontSize = 12.sp,
+        )
+        SwitchRow("Share the live view", urls.isNotEmpty()) { vm.setLiveShare(it) }
+        if (urls.isNotEmpty()) {
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Column {
+                    for (u in urls) Text(u, color = Palette.accent, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+                }
+            }
+            val context = LocalContext.current
+            ActionButton("Share the address") {
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_TEXT, urls.first())
+                }
+                context.startActivity(android.content.Intent.createChooser(send, "OpenOSC live view"))
+            }
+        }
+    }
+}

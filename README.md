@@ -108,6 +108,9 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Volume keys or a Bluetooth camera-shutter remote as hands-free buttons: run/stop and
   single on the scope, hold and capture on the meter.
 - Share pictures and CSV files straight to chat, mail or Drive.
+- Live view in a browser: the phone serves the trace, measurements and meter reading as a
+  web page on the local network (Wi-Fi or its hotspot) for a laptop, a projector or a
+  colleague. Read-only, off by default, with a random key in the address.
 - Long measurements (battery test, meter log, sweep) keep running with the screen off or
   the app in the background, with their progress in a notification.
 
