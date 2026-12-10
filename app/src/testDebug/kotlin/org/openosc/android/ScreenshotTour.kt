@@ -459,6 +459,24 @@ class ScreenshotTour {
         check(data.contains("\"traces\":[{")) { "live data: ${data.take(300)}" }
         val denied = (java.net.URL("http://127.0.0.1:${url.port}/data").openConnection() as java.net.HttpURLConnection).responseCode
         check(denied == 403) { "no key gave $denied" }
+        // The user's own password: the address carries it and stays the same.
+        vm.setLiveAccess(org.openosc.core.share.LiveAccess.FIXED)
+        check(vm.setLiveKey("bench-42")) { "bench-42 refused" }
+        check(!vm.setLiveKey("a b")) { "a key with a space taken" }
+        settle(800)
+        check(vm.liveUrls.value.first().substringBefore(' ').endsWith("/?t=bench-42")) { "own key: ${vm.liveUrls.value}" }
+        compose.onNodeWithText("Show on a computer").performScrollTo()
+        shot("45-live-share-own-password")
+        // No password: the plain address, a warning on the card.
+        vm.setLiveAccess(org.openosc.core.share.LiveAccess.OPEN)
+        settle(800)
+        val open = java.net.URL(vm.liveUrls.value.first().substringBefore(' '))
+        check(open.query == null) { "open: ${vm.liveUrls.value}" }
+        val plain = (java.net.URL("http://127.0.0.1:${open.port}/data").openConnection() as java.net.HttpURLConnection).responseCode
+        check(plain == 200) { "open share gave $plain" }
+        compose.onNodeWithText("anyone on this network", substring = true).performScrollTo()
+        shot("46-live-share-no-password")
+        vm.setLiveAccess(org.openosc.core.share.LiveAccess.RANDOM)
         vm.setLiveShare(false)
     }
 }

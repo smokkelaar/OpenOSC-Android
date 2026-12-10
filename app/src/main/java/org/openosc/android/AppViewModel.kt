@@ -38,6 +38,7 @@ import org.openosc.core.analysis.ProcessingOptions
 import org.openosc.core.bode.BodeControl
 import org.openosc.core.bode.PhoneSweep
 import org.openosc.core.scope.Units
+import org.openosc.core.share.LiveAccess
 import org.openosc.core.share.LiveServer
 import org.openosc.core.share.LiveSnapshot
 import org.openosc.core.share.LiveTrace
@@ -149,6 +150,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Addresses of the live page while it is shared to browsers on the network, else empty. */
     val liveUrls = MutableStateFlow<List<String>>(emptyList())
     private var liveServer: LiveServer? = null
+    /** Who may open the live page: a new key each time, the user's own key, or no key at all. */
+    val liveAccess = MutableStateFlow(
+        prefs.getString("liveAccess", null)?.let { a -> LiveAccess.entries.firstOrNull { it.name == a } } ?: LiveAccess.RANDOM,
+    )
+    /** The user's own key (LiveAccess.FIXED), kept across restarts. */
+    val liveKey = MutableStateFlow(prefs.getString("liveKey", null) ?: "")
     private val _testRun = MutableStateFlow<TestRunView?>(null)
     val testRun: StateFlow<TestRunView?> = _testRun
     private var testJob: Job? = null
@@ -563,6 +570,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 assistant.attach(_meter.value!!)
                 engine.start()
                 _connection.value = Connection.Connected(transport.description, transport is DemoInstrument)
+                // Shared when the app last had a meter: shared again, at the same address unless the key is random.
+                if (prefs.getBoolean("liveShare", false)) setLiveShare(true, remember = false)
                 scope.launch {
                     engine.state.collect { st ->
                         if (st is org.openosc.core.scope.EngineState.Failed) {
@@ -581,7 +590,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() {
         connectJob?.cancel()
-        setLiveShare(false)
+        setLiveShare(false, remember = false)
         assistant.detach()
         _generator.value?.stopSweep()
         _bode.value?.stop()
@@ -847,9 +856,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------------ live view in a browser
 
-    fun setLiveShare(on: Boolean) {
+    /** [remember]: the user's own switch, so sharing comes back after a restart or a reconnect. */
+    fun setLiveShare(on: Boolean, remember: Boolean = true) {
+        if (remember) prefs.edit().putBoolean("liveShare", on).apply()
         if (on) {
-            val srv = liveServer ?: LiveServer({ liveSnapshot() }).also { liveServer = it }
+            val srv = liveServer ?: LiveServer({ liveSnapshot() }, liveKeyNow()).also { liveServer = it }
             val port = try {
                 srv.start(8080)
             } catch (e: Exception) {
@@ -866,6 +877,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun liveRequests(): Long = liveServer?.requests ?: 0
+
+    /** The key the next start of sharing uses; a FIXED access without a usable key gets one, kept. */
+    private fun liveKeyNow(): String? {
+        val key = LiveServer.keyFor(liveAccess.value, liveKey.value)
+        if (liveAccess.value == LiveAccess.FIXED && key != null && key != liveKey.value) {
+            liveKey.value = key
+            prefs.edit().putString("liveKey", key).apply()
+        }
+        return key
+    }
+
+    fun setLiveAccess(access: LiveAccess) {
+        if (access == liveAccess.value) return
+        liveAccess.value = access
+        prefs.edit().putString("liveAccess", access.name).apply()
+        restartLiveShare()
+    }
+
+    /** False (nothing changed) for a key that cannot go into an address: 4 to 32 of a-z, A-Z, 0-9, - _ . */
+    fun setLiveKey(key: String): Boolean {
+        val k = key.trim()
+        if (!LiveServer.validKey(k)) return false
+        if (k == liveKey.value) return true
+        liveKey.value = k
+        prefs.edit().putString("liveKey", k).apply()
+        if (liveAccess.value == LiveAccess.FIXED) restartLiveShare()
+        return true
+    }
+
+    /** A new key or access applies at once: the server starts again with it, on the same port. */
+    private fun restartLiveShare() {
+        if (liveServer?.running != true) return
+        liveServer?.stop()
+        liveServer = null
+        setLiveShare(true, remember = false)
+    }
 
     /** The latest frame and readings for the browser (called on the server's threads). */
     private fun liveSnapshot(): LiveSnapshot? {
