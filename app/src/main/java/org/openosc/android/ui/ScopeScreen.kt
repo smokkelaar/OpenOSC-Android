@@ -595,7 +595,25 @@ private fun MathPanel(vm: AppViewModel, mathAuto: Double, onClose: () -> Unit) {
     val view by vm.view.collectAsState()
     Panel("Math (computed on the phone)", onClose) {
         ChoiceRow(null, listOf<MathOperation?>(null) + MathOperation.entries, processing.math, { it?.label ?: "Off" }, Palette.math) { op ->
-            vm.updateProcessing { it.copy(math = op) }
+            vm.updateProcessing {
+                // A notch starts on the mains; the other filters keep their corner.
+                if (op == MathOperation.NOTCH && it.filterHz !in listOf(50.0, 60.0)) it.copy(math = op, filterHz = 50.0) else it.copy(math = op)
+            }
+        }
+        if (processing.math?.isFilter == true) {
+            val options = if (processing.math == MathOperation.NOTCH) {
+                listOf(50.0, 60.0, 100.0, 120.0, 400.0)
+            } else {
+                listOf(10.0, 50.0, 100.0, 300.0, 1e3, 3e3, 10e3, 30e3, 100e3, 300e3, 1e6, 3e6)
+            }
+            ChoiceRow(
+                if (processing.math == MathOperation.NOTCH) "Notch frequency" else "Corner frequency",
+                options, processing.filterHz, { Units.format(it, "Hz", 2) }, Palette.math,
+            ) { f -> vm.updateProcessing { it.copy(filterHz = f) } }
+            Text(
+                "Runs forward and backward over the record, so it shifts nothing in time. Above 45 % of the sample rate the trace passes unchanged.",
+                color = Palette.textDim, fontSize = 12.sp,
+            )
         }
         val sc = if (view.mathScale > 0) view.mathScale else mathAuto
         Stepper("Scale", Units.format(sc, "") + "/div" + if (view.mathScale <= 0) " auto" else "", Palette.math, {

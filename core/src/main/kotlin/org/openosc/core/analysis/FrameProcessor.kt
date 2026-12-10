@@ -76,6 +76,8 @@ data class ProcessingOptions(
     val fftWindow: FftWindow = FftWindow.HANN,
     /** Spectra averaged in power (1 = off): the noise floor settles and steady tones stand out. */
     val fftAverage: Int = 1,
+    /** Corner (low- and high-pass) or centre (notch) of the math channel's filter. */
+    val filterHz: Double = 1000.0,
     /** Keep the highest level of every bin: catches a tone that comes and goes. */
     val fftMaxHold: Boolean = false,
     val measure: Boolean = true,
@@ -245,7 +247,11 @@ class FrameProcessor {
 
         val c1 = traces[1]
         val c2 = traces[2]
-        if (o.math != null && native && c1 != null) {
+        if (o.math != null && o.math.isFilter && c1 != null) {
+            // Filters run in Kotlin; past 45 % of the sample rate the trace passes unchanged.
+            val out = org.openosc.core.dsp.Filters.zeroPhase(c1.samples(), c1.dt, o.filterHz, o.math) ?: c1.samples()
+            traces[MATH_CHANNEL] = DisplayTrace(MATH_CHANNEL, c1.t0, c1.dt, out, null)
+        } else if (o.math != null && native && c1 != null) {
             val b = if (o.math.binary) c2 else null
             if (!o.math.binary || (b != null && b.count == c1.count)) {
                 Analysis.math(c1.samples(), b?.samples(), c1.dt, o.math)?.let { traces[MATH_CHANNEL] = DisplayTrace(MATH_CHANNEL, c1.t0, c1.dt, it, null) }

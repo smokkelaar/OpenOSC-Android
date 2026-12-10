@@ -34,6 +34,11 @@ class MeasurementSet(private val values: DoubleArray) {
 enum class MathOperation(val code: Int, val label: String, val binary: Boolean) {
     ADD(0, "CH1 + CH2", true), SUB(1, "CH1 − CH2", true), MUL(2, "CH1 × CH2", true), DIV(3, "CH1 ÷ CH2", true),
     INTEGRATE(4, "∫ CH1", false), DERIVE(5, "d/dt CH1", false), INVERT(6, "−CH1", false),
+
+    /** Phone-side filters on CH1 (zero phase), at ProcessingOptions.filterHz. */
+    LOWPASS(7, "Low-pass CH1", false), HIGHPASS(8, "High-pass CH1", false), NOTCH(9, "Notch CH1", false);
+
+    val isFilter: Boolean get() = code >= 7
 }
 
 enum class DecodedKind {

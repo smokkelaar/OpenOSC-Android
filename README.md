@@ -21,7 +21,9 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   grid 4–16× finer, so fast edges get more detail than the ADC rate gives.
 - 19 measurements per channel on every sample (frequency, Vpp, RMS, duty, rise/fall,
   overshoot, …) plus CH1→CH2 delay and phase.
-- Math channel: A+B, A−B, A×B (power), A÷B, integrate, derive, invert.
+- Math channel: A+B, A−B, A×B (power), A÷B, integrate, derive, invert, and zero-phase
+  digital filters on the phone: low-pass, high-pass and a notch for 50/60 Hz hum, which
+  shift nothing in time, so a filtered edge stays where the raw one is.
 - FFT on every fetched sample (up to 64K points on a stopped record, where the meter itself
   takes 2K) with five windows, harmonic markers, THD and SINAD, power averaging, max hold,
   and a waterfall of the spectrum over time (for drifting oscillators, spread-spectrum
