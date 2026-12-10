@@ -918,6 +918,46 @@ private fun MeasurePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Un
     }
 }
 
+/** Named setups on the phone: save the instrument's channels, time base and trigger, recall with one tap. */
+@Composable
+private fun SetupsSection(vm: AppViewModel) {
+    val setups by vm.setups.collectAsState()
+    var name by remember { mutableStateOf("") }
+    SectionTitle("Saved setups")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            label = { Text("Name, e.g. CAN on the car") },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        ActionButton("Save") {
+            if (vm.saveSetup(name)) name = ""
+        }
+    }
+    if (setups.isEmpty()) {
+        Text("Channels, time base, trigger and sweep, kept on the phone.", color = Palette.textDim, fontSize = 12.sp)
+    }
+    for (s in setups) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(s.name, color = Palette.text, fontSize = 14.sp)
+                Text(
+                    "${Units.format(s.settings.timeScale, "s", 3)}/div  CH1 ${Units.format(s.settings.channel(1).scale, "V", 2)}" +
+                        (if (s.settings.channel(2).enabled) "  CH2 ${Units.format(s.settings.channel(2).scale, "V", 2)}" else "") +
+                        "  ${s.settings.triggerMode} CH${s.settings.triggerSource}",
+                    color = Palette.textDim, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
+                )
+            }
+            SmallButton("Recall") { vm.recallSetup(s) }
+            Spacer(Modifier.width(4.dp))
+            SmallButton("✕") { vm.deleteSetup(s.name) }
+        }
+    }
+}
+
 @Composable
 private fun DisplayPanel(vm: AppViewModel, onClose: () -> Unit) {
     val view by vm.view.collectAsState()
@@ -951,6 +991,7 @@ private fun DisplayPanel(vm: AppViewModel, onClose: () -> Unit) {
         SectionTitle("Floating window")
         SwitchRow("Float when leaving the app (keep the trace or reading over a datasheet)", autoFloat) { vm.setAutoFloat(it) }
         ActionButton("Float now") { vm.requestPip(AppViewModel.PipContent.SCOPE) }
+        SetupsSection(vm)
         SectionTitle("Reference waveform")
         FlowRow {
             ActionButton("Capture REF") { vm.captureReference() }

@@ -38,6 +38,8 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Search and navigate a stopped record: every rising or falling edge, positive or negative
   pulse, runt or gap, optionally wider or narrower than a limit, with the min, mean and max
   width; tap a match (or step with the arrows) and the zoomed view jumps there.
+- Saved setups on the phone: channels, time base, trigger and sweep under a name, recalled
+  with one tap.
 - History: the last 100 frames stay on the phone, so you can slide back after a glitch.
 - Mask test against REF: every frame is checked, with a beep and a stop on the first failure.
 - Odd-frame hunter, no reference needed: it learns what normal frames look like (levels,

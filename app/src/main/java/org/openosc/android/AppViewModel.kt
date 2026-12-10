@@ -166,6 +166,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Local view window (seconds, trigger-relative) while stopped; null follows the instrument. */
     val localWindow = MutableStateFlow<Pair<Double, Double>?>(null)
 
+    /** Scope setups saved on the phone by name. */
+    val setups = MutableStateFlow(org.openosc.core.scope.ScopeSetup.decodeAll(prefs.getString("setups", null)))
+
+    /** Saves the instrument's current setup as [name] (replacing one of that name). */
+    fun saveSetup(name: String): Boolean {
+        val e = _engine.value ?: return false
+        val st = e.settings.value ?: return false
+        val setup = org.openosc.core.scope.ScopeSetup(name.trim().ifEmpty { "Setup ${setups.value.size + 1}" }, st, e.status.value?.sweep)
+        val list = setups.value.filter { it.name != setup.name } + setup
+        setups.value = list
+        prefs.edit().putString("setups", org.openosc.core.scope.ScopeSetup.encodeAll(list)).apply()
+        return true
+    }
+
+    fun recallSetup(setup: org.openosc.core.scope.ScopeSetup) {
+        _engine.value?.let { setup.apply(it) }
+    }
+
+    fun deleteSetup(name: String) {
+        val list = setups.value.filter { it.name != name }
+        setups.value = list
+        prefs.edit().putString("setups", org.openosc.core.scope.ScopeSetup.encodeAll(list)).apply()
+    }
+
     /** Search matches to mark on the plot (start, width) and the selected one. */
     val searchMarks = MutableStateFlow<Pair<List<Pair<Double, Double?>>, Int>>(emptyList<Pair<Double, Double?>>() to -1)
 
