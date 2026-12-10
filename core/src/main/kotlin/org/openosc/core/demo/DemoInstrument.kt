@@ -599,7 +599,8 @@ class DemoInstrument(
             val ac = chAc[c]
             FloatArray(n) { i ->
                 val t = t0 + i * dt + jitter
-                var v = signal(ch, t, phase[c])
+                // The amplifier's output follows its input on CH1, so it shares CH1's phase.
+                var v = signal(ch, t, if (ch == 2 && amp != "OFF") phase[0] else phase[c])
                 if (ac && ch == 2) v -= 3.3 * 0.3
                 v.toFloat()
             }

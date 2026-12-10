@@ -236,7 +236,12 @@ CAN or LIN bus on CH2 for the decoders), so the whole app can be tried without a
   also opens by itself when the meter is plugged in. The app uses the CDC (virtual COM)
   interface directly, no drivers needed.
 - **Wi-Fi**: with the wireless module, join the meter's access point (`192.168.4.1`) or the
-  same network (`openosc.local`); the app uses SCPI port 5025.
+  same network (`openosc.local`); the app uses SCPI port 5025. `address:port` reaches another
+  port.
+- **Firmware emulator**: [tools/firmware-emulator](tools/firmware-emulator/README.md) runs the
+  OpenOSC firmware's own SCPI engine on a PC with a simulated scope, DMM and generator. Connect
+  to the PC's address over Wi-Fi (`10.0.2.2` from the Android emulator). CI tests the app's core
+  against it.
 
 ## Install
 

@@ -29,6 +29,8 @@ tasks.test {
     // Native DSP tests run when the host build of dsp/ exists (cmake -S dsp -B dsp/build-host).
     val hostLib = rootDir.resolve("../dsp/build-host")
     if (hostLib.exists()) systemProperty("java.library.path", hostLib.absolutePath)
+    // FirmwareEmulatorTest runs against tools/firmware-emulator when OPENOSC_EMULATOR names its binary.
+    System.getenv("OPENOSC_EMULATOR")?.let { systemProperty("openosc.emulator", it) }
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

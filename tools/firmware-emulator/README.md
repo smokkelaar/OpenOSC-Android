@@ -1,0 +1,85 @@
+# Firmware emulator
+
+`openosc-emulator` runs the OpenOSC firmware's own SCPI engine (`src/scpi` of
+[smokkelaar/openosc](https://github.com/smokkelaar/openosc), pinned in `FIRMWARE_SHA`) on a PC,
+behind a simulated instrument, and serves it over TCP the way the meter's USB CDC port serves it.
+The app (and its JVM tests) can talk to it as to a real ZT703S.
+
+The emulator is not a mock. Every reply, error code, grouped query (`ACQ:STAT?`, `ACQ:SETT?`),
+definite block, frame lease rule, `*OPC?` wait and timeout comes from the firmware's code. Only the
+analog world and the hardware drivers are simulated:
+
+| Part | What the emulator does |
+|---|---|
+| Scope | The firmware's `SamplePlan` (100 MSa/s a channel at the remote's 200 MHz profile, the record budget, the Auto wait), its nominal calibration (8-bit codes, `zero = (80 - position) / 0.75`), a free-running sample clock with the trigger placed on the first sample after the crossing, Noise reject, AC coupling, clipping at the ADC's limits, ADC noise, Auto/Normal/Single, Roll at ≥ 200 ms/div, `TFOR`, AutoSetup (about 1.5 s), frame leases as `InstrumentBackend` keeps them (a held record is served even from before the last arm, a running one only after it). |
+| DMM | The controller's 18-byte packets about 3 times a second, built from the simulated inputs and decoded by the firmware's own `dmm::Decoder`. Auto range on the ZT703S's range table, OL, HOLD, REL, AC frequency. Function changes take 1.5 to 3.3 s, range changes 0.4 to 6 s (a press a step), AUTO on 2.25 s: the engine blocks the session meanwhile, as on the meter. |
+| Generator | Settings checked and planned by the firmware's `OutputPlan`; `GEN` routes the output to an input. |
+| Link | One host at a time, about 900 kB/s of replies (USB full speed CDC), one 512-byte transfer a pass. `SYST:MODE` to another profile drops the link and the device comes back 1.5 s later as the other profile (USB re-enumeration). `SYST:PAR ON` keeps the profile. |
+
+Not emulated: the hardware faults themselves (the USB restart on the Meter screen), Bode,
+the decoder, files, screenshots, calibration, interleave, the ZT706S.
+
+## Build
+
+```sh
+tools/firmware-emulator/build.sh            # fetches the pinned firmware, prints the binary's path
+# or with your own firmware checkout:
+cmake -S tools/firmware-emulator -B build/emu -DOPENOSC_FIRMWARE=/path/to/openosc && cmake --build build/emu
+```
+
+It needs a C++17 compiler, CMake and git; Linux or macOS (POSIX sockets).
+
+## Run
+
+```sh
+build/firmware-emulator/out/openosc-emulator --trace
+```
+
+| Option | Default | |
+|---|---|---|
+| `--port N` | 5025 | SCPI port |
+| `--control-port N` | 5026 | control port (0: off) |
+| `--bind ADDR` | 0.0.0.0 | listen address |
+| `--bandwidth BYTES/S` | 900000 | reply throughput (0: no cap) |
+| `--transport usb\|wifi` | usb | `wifi`: a profile change keeps the link, as the Wireless Module does |
+| `--reenumerate-ms N` | 1500 | how long the device is gone after a profile change or `DROP` |
+| `--drop-after-ms N` | | drop the link N ms after every connect |
+| `--ch1 SPEC`, `--ch2 SPEC` | `SINE 1000 1 0`, `PULSE 1000 3.3 0` | input signals |
+| `--trace` | | log commands, short replies and frames |
+
+### From the app
+
+In the app choose **Wi-Fi** and enter the PC's address with port 5025 (on the Android emulator
+the PC is `10.0.2.2`). The phone and the PC must be on the same network; open TCP 5025 in the
+PC's firewall.
+
+### Control port
+
+Connect with `nc localhost 5026` (one command a line):
+
+| Command | |
+|---|---|
+| `CH1 <spec>`, `CH2 <spec>` | `OFF`, `DC <volts> [noise]`, `GEN`, or `SINE\|SQUARE\|TRIANGLE\|SAW\|PULSE [hertz] [amplitude] [offset] [duty] [noise]` (volts at the probe tip, noise in V rms) |
+| `DMM VDC\|VAC\|HZ\|OHM\|F\|ADC\|AAC\|DIODE\|NOISE <value>` | what the DMM measures (SI units; NOISE relative) |
+| `DMM OPEN`, `DMM CLOSED` | nothing between the leads (OL in Ω, continuity, diode) |
+| `DROP [ms]` | the cable pulled: the host's link closes and connects are refused for a while |
+| `RESTART [ms]` | a reset: the link drops and every setting returns to its default |
+| `STATUS`, `STATS` | the instrument's state; bytes in and out |
+
+## Tests
+
+`core/src/test/kotlin/org/openosc/core/FirmwareEmulatorTest.kt` runs the app's `ScopeEngine`,
+`MeterControl` and `ScpiSession` against the emulator: streaming, stop and the full record, the
+Meter screen's DMM operations while the scope streams, a dropped link and USB re-enumeration. CI
+builds the emulator and runs them; locally:
+
+```sh
+OPENOSC_EMULATOR=$(tools/firmware-emulator/build.sh) ./gradlew -p core test --tests '*FirmwareEmulatorTest'
+```
+
+Without `OPENOSC_EMULATOR` the tests are skipped.
+
+## License
+
+This tool links the OpenOSC firmware, which is GPL-3.0, so `tools/firmware-emulator` is
+GPL-3.0-or-later. The app does not contain or link it.

@@ -494,8 +494,9 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
 
             if (stopped) {
                 if (!deepFetched) {
-                    deepFetch()
-                    deepFetched = true
+                    // No record yet (STOP before anything was captured, a mode change): ask again.
+                    deepFetched = deepFetch()
+                    if (!deepFetched) delay(300)
                     windowDirty = true
                 } else {
                     delay(120)
@@ -590,18 +591,19 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
     }
 
     /** Stopped: the whole record, raw when it fits, for local zoom and pan. */
-    private suspend fun deepFetch() {
-        val rec = readRecord() ?: return
+    private suspend fun deepFetch(): Boolean {
+        val rec = readRecord() ?: return false
         val enabled = _settings.value?.channels?.count { it.enabled } ?: 2
         val budget = deepFetchBudget / max(1, enabled)
         val points = if (rec.count <= budget) 0 else budget
         session.commands(listOf("WAV:STAR 1", "WAV:STOP ${rec.count}", "WAV:POIN $points"))
         val expected = (if (points == 0) rec.count else points * 2).toLong() * enabled
-        val data = session.queryBlock("WAV:FRAM?", frameTimeoutMs(expected)) ?: return
-        val f = Parsers.parseFrameBlock(data, FrameKind.RECORD) ?: return
+        val data = session.queryBlock("WAV:FRAM?", frameTimeoutMs(expected)) ?: return false
+        val f = Parsers.parseFrameBlock(data, FrameKind.RECORD) ?: return false
         _record.value = f
         _frame.value = f
         session.note(". record fetched: ${rec.count} samples, ${data.size} bytes")
+        return true
     }
 
     private suspend fun fetchFirmwareMeasurements() {
