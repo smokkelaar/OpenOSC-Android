@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +83,13 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
     var nominalText by rememberSaveable { mutableStateOf("") }
     var family by rememberSaveable { mutableStateOf(LogicFamily.LVCMOS33) }
     var armed by remember { mutableStateOf(false) }
+    val connection by vm.connection.collectAsState()
+    val demo = (connection as? org.openosc.android.Connection.Connected)?.demo == true
+    // The demo puts its 1 µF capacitor behind R on CH1 for the step check; take it off again on leaving.
+    var demoRc by remember { mutableStateOf(false) }
+    DisposableEffect(e) {
+        onDispose { if (demoRc) e.command("DEMO:PART OFF") }
+    }
 
     Panel("Guided checks", onClose) {
         val k = kind
@@ -156,7 +164,12 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                     g.setFrequency(100.0)
                     g.setOutput(true)
                 }
+                if (demo) {
+                    e.command("DEMO:PART CAP,${(nominal ?: 1000.0).coerceIn(10.0, 1e6).toInt()}")
+                    demoRc = true
+                }
             }
+            if (demo) Text("Demo: a 1 µF capacitor behind R (1 kΩ if empty) sits on CH1.", color = Palette.textDim, fontSize = 12.sp)
         }
         ActionButton(if (k == CheckKind.BOUNCE) "Arm" else "Set up the scope", Palette.ok) {
             applyCheckSetup(e, Checks.setup(k, nominal, family))

@@ -243,6 +243,7 @@ class DemoInstrument(
             }
             return arrayOf(a, b)
         }
+        if (genShape == "SQU" && (part == "RES" || part == "CAP" || part == "IND")) return squareAcquire(part, n, dt, t0)
         // The part's impedance at the drive frequency and at DC (re, im in ohms).
         val (zr, zi) = partImpedance(part, w)
         val (z0r, _) = partImpedance(part, 0.0)
@@ -264,6 +265,55 @@ class DemoInstrument(
         }
         if (chAc[0]) {
             val m = if (table != null) a.average().toFloat() else (1.65 * dc).toFloat()
+            for (i in 0 until n) a[i] -= m
+        }
+        if (chAc[1]) for (i in 0 until n) b[i] -= 1.65f
+        return arrayOf(a, b)
+    }
+
+    /**
+     * A 0..3.3 V square from the generator through the sense resistor into a resistor, the 1 µF
+     * capacitor (an RC low-pass, τ = R·C) or the 100 mH coil (τ = L / (R + 40 Ω)): the periodic
+     * steady state of the first-order step response, so the RC step check has a real edge to fit.
+     */
+    private fun squareAcquire(part: String, n: Int, dt: Double, t0: Double): Array<FloatArray> {
+        val r = demoSense
+        val vh = 3.3
+        val period = 1.0 / genFreq
+        val half = period / 2
+        val tau = when (part) {
+            "CAP" -> r * 1e-6
+            "IND" -> 0.1 / (r + 40.0)
+            else -> 0.0
+        }
+        val q = if (tau > 0) exp(-half / tau) else 0.0
+        // The state variable (capacitor voltage, or coil current scaled to volts across R + 40 Ω)
+        // runs from lo to hi in the high half and back in the low half.
+        val hi = vh / (1 + q)
+        val lo = vh * q / (1 + q)
+        val a = FloatArray(n)
+        val b = FloatArray(n)
+        for (i in 0 until n) {
+            val t = t0 + i * dt
+            var x = t % period
+            if (x < 0) x += period
+            val high = x < half
+            val drive = if (high) vh else 0.0
+            val state = when {
+                tau <= 0 -> drive
+                high -> vh - (vh - lo) * exp(-x / tau)
+                else -> hi * exp(-(x - half) / tau)
+            }
+            val v = when (part) {
+                "CAP" -> state
+                "IND" -> drive - state * r / (r + 40.0) // the coil's voltage: drive minus the drop on R
+                else -> drive * 1000.0 / (r + 1000.0)
+            }
+            a[i] = (v + 0.004 * random.nextGaussian()).toFloat()
+            b[i] = (drive + 0.004 * random.nextGaussian()).toFloat()
+        }
+        if (chAc[0]) {
+            val m = a.average().toFloat()
             for (i in 0 until n) a[i] -= m
         }
         if (chAc[1]) for (i in 0 until n) b[i] -= 1.65f
@@ -529,6 +579,15 @@ class DemoInstrument(
                 triggerPos = 50.0
                 trigLevel = 0.0
                 trigSource = 1
+                if (demoPart != null && genOn) {
+                    // A part on the generator's 0..3.3 V: both traces centred, two periods on screen.
+                    val raw = 0.1 / genFreq
+                    val decade = Math.pow(10.0, floor(kotlin.math.log10(raw)))
+                    timeScale = doubleArrayOf(1.0, 2.0, 5.0, 10.0).first { it * decade >= raw * 0.9999 } * decade
+                    chOffset[0] = -1.65
+                    chOffset[1] = -1.65
+                    trigLevel = 1.65
+                }
             }
             "TIM:SCAL" -> if (query) reply(num(timeScale)) else dArg()?.let {
                 if (it < 1e-8 || it > 20) error(-222, "Data out of range") else timeScale = it

@@ -328,49 +328,66 @@ object Checks {
         val hi = sorted[(n * 0.97).toInt().coerceAtMost(n - 1)].toDouble()
         val span = hi - lo
         if (span <= 0 || span < 1e-4) return null
-        val mid = (lo + hi) / 2
+        // Edges with hysteresis (30 % / 70 %), so noise on a slow edge does not chatter.
+        val upTh = lo + 0.7 * span
+        val dnTh = lo + 0.3 * span
+        val events = ArrayList<Int>() // sample index, negative for a falling edge (−index − 1)
+        var state = if (v[0] >= upTh) 1 else if (v[0] <= dnTh) -1 else 0
+        for (i in 1 until n) {
+            if (state <= 0 && v[i] >= upTh) {
+                events += i
+                state = 1
+            } else if (state >= 0 && v[i] <= dnTh) {
+                events += -i - 1
+                state = -1
+            }
+        }
+        // Noise from successive differences (their median is 0.954 σ for white noise).
+        val diffs = FloatArray(n - 1) { abs(v[it + 1] - v[it]) }
+        diffs.sort()
+        val sigma = diffs[diffs.size / 2] / 0.954
+        val tol = (4 * sigma).coerceIn(0.003 * span, 0.05 * span)
         var best: StepFit? = null
         var bestLen = 0
-        var k = 1
-        while (k < n) {
-            val up = v[k - 1] < mid && v[k] >= mid
-            val down = v[k - 1] > mid && v[k] <= mid
-            if (!up && !down) {
-                k++
-                continue
-            }
-            // The edge starts where it left its old level: walk back to the last sample near it.
+        for ((j, e) in events.withIndex()) {
+            val up = e >= 0
+            val k = if (up) e else -e - 1
+            val prev = if (j > 0) events[j - 1].let { if (it >= 0) it else -it - 1 } else 0
+            val next = if (j + 1 < events.size) events[j + 1].let { if (it >= 0) it else -it - 1 } else n
+            // The edge starts at the last sample still at its old level (its extreme since the
+            // previous edge), and ends at the last sample at its new level before the next edge.
+            val sign = if (up) 1f else -1f
+            var old = v[prev] * sign
+            for (i in prev..k) old = minOf(old, v[i] * sign)
             var a = k
-            while (a > 0 && (if (up) v[a - 1] < v[a] else v[a - 1] > v[a]) && abs(v[a - 1] - (if (up) lo else hi)) > 0.02 * span) a--
-            // It ends where the next edge starts: find that edge's mid crossing, then walk back
-            // to where it left this level.
-            var b = k + 1
-            while (b < n && !(if (up) v[b - 1] > mid && v[b] <= mid else v[b - 1] < mid && v[b] >= mid)) b++
-            var end = b.coerceAtMost(n - 1)
-            if (b < n) {
-                while (end > k + 1 && (if (up) v[end - 1] > v[end] else v[end - 1] < v[end]) && abs(v[end - 1] - (if (up) hi else lo)) > 0.02 * span) end--
-            } else {
-                end = n
+            for (i in prev..k) if (v[i] * sign <= old + tol) a = i
+            var stop = n
+            if (next < n) {
+                var top = v[k] * sign
+                for (i in k until next) top = maxOf(top, v[i] * sign)
+                for (i in k until next) if (v[i] * sign >= top - tol) stop = i + 1
             }
-            val len = end - a
+            val len = stop - a
             if (len > bestLen && len >= 16) {
-                fit(v, a, end, up, dt, span)?.let {
+                // The old level: the median of the samples just before the edge.
+                val from = maxOf(prev, a - 16)
+                val base = v.copyOfRange(from, a + 1).also { it.sort() }.let { it[it.size / 2].toDouble() }
+                fit(v, a, stop, up, dt, span, base)?.let {
                     best = it
                     bestLen = len
                 }
             }
-            k = b
         }
         return best
     }
 
-    private fun fit(v: FloatArray, a: Int, b: Int, rising: Boolean, dt: Double, span: Double): StepFit? {
+    private fun fit(v: FloatArray, a: Int, b: Int, rising: Boolean, dt: Double, span: Double, base: Double): StepFit? {
         val len = b - a
         val tail = maxOf(3, len / 8)
         var tailMean = 0.0
         for (i in b - tail until b) tailMean += v[i]
         tailMean /= tail
-        val start = v[a].toDouble()
+        val start = base
         if (abs(tailMean - start) < 0.3 * span) return null
         // Still moving over the tail: the final value is a guess.
         val drift = abs(v[b - 1] - v[b - tail]) / abs(tailMean - start)

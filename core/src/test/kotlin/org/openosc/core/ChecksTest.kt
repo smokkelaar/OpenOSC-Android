@@ -6,6 +6,8 @@ import org.openosc.core.analysis.LogicFamily
 import org.openosc.core.analysis.Verdict as V
 import org.openosc.core.dsp.Measurement as M
 import org.openosc.core.dsp.MeasurementSet
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -129,5 +131,38 @@ class StepFitTest {
         // τ = 2 ms against a 4 ms period: each half period is only one τ.
         val f = org.openosc.core.analysis.Checks.stepFit(rc(2e-3, 4e-3, 10e-6, 3000), 10e-6)
         assertTrue(f == null || f.unsettled || org.openosc.core.analysis.Checks.stepResult(f, null).verdict != org.openosc.core.analysis.Verdict.GOOD)
+    }
+}
+
+class DemoStepTest {
+    @Test
+    fun theDemoRcGivesItsTimeConstant() = kotlinx.coroutines.runBlocking {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+        val demo = org.openosc.core.demo.DemoInstrument()
+        val session = org.openosc.core.scpi.ScpiSession(demo)
+        val engine = org.openosc.core.scope.ScopeEngine(session, scope)
+        try {
+            engine.start()
+            kotlinx.coroutines.withTimeout(5000) { engine.frame.first { it != null } }
+            // 1 kΩ into the demo's 1 µF: τ = 1 ms, driven by a 100 Hz square as the check suggests.
+            session.commands(listOf("DEMO:PART CAP,1000", "SOUR:FUNC SQU", "SOUR:FREQ 100", "OUTP ON"))
+            engine.autoSetup()
+            kotlinx.coroutines.delay(600)
+            val seq = engine.frame.value?.seq ?: 0
+            val f = kotlinx.coroutines.withTimeout(5000) {
+                engine.frame.first { it != null && it.seq > seq + 1 && it.kind == org.openosc.core.model.FrameKind.WAVE }
+            }!!
+            val t = f.trace(1)!!
+            val fit = C.stepFit(t.min, t.dt)
+            kotlin.test.assertNotNull(fit, "no edge in ${t.count} samples at ${t.dt}")
+            assertEquals(1e-3, fit.tau, 0.08e-3)
+            val r = C.stepResult(fit, 1000.0)
+            assertEquals(V.GOOD, r.verdict, r.lines.toString())
+            assertTrue(r.lines.any { it.label.startsWith("C =") && Regex("^9[2-9]\\d nF$|^1\\.0\\d µF$").matches(it.value) }, r.lines.toString())
+            assertTrue(minOf(fit.startV, fit.finalV) < 0.1 && maxOf(fit.startV, fit.finalV) > 3.2, "step ${fit.startV} → ${fit.finalV}")
+        } finally {
+            engine.stop()
+            scope.cancel()
+        }
     }
 }

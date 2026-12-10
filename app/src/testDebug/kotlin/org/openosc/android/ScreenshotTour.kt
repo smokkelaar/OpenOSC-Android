@@ -1,5 +1,6 @@
 package org.openosc.android
 
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
@@ -8,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.After
@@ -118,6 +120,18 @@ class ScreenshotTour {
         compose.onAllNodesWithText("CH2").onLast().performClick()
         settle(2500)
         shot("05-scope-eye")
+        compose.onNodeWithText("Close").performClick()
+        // RC step check on the demo's 1 µF behind 1 kΩ: τ should read about 1 ms.
+        compose.onNodeWithText("Checks").performScrollTo().performClick()
+        compose.onNodeWithText("RC step response").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("1k")
+        compose.onNodeWithText("Generator: 100 Hz square").performScrollTo().performClick()
+        settle(800)
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(8000, "a step fit") { compose.onAllNodesWithText("Time constant τ").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("06-scope-step")
+        compose.onNodeWithText("Close").performClick()
     }
 
     @Test
@@ -203,5 +217,17 @@ class ScreenshotTour {
         settle(4000)
         compose.onNodeWithTag("test-step").performScrollTo()
         shot("43-test-procedure")
+        compose.onNodeWithText("Stop").performScrollTo().performClick()
+        // Live view in a browser: start the server, read the JSON a browser would poll.
+        vm.setLiveShare(true)
+        compose.onNodeWithText("Show on a computer").performScrollTo()
+        settle(1500)
+        shot("44-live-share")
+        val url = java.net.URL(vm.liveUrls.value.first().substringBefore(' '))
+        val data = java.net.URL("http://127.0.0.1:${url.port}/data?${url.query}").readText()
+        check(data.contains("\"traces\":[{")) { "live data: ${data.take(300)}" }
+        val denied = (java.net.URL("http://127.0.0.1:${url.port}/data").openConnection() as java.net.HttpURLConnection).responseCode
+        check(denied == 403) { "no key gave $denied" }
+        vm.setLiveShare(false)
     }
 }
