@@ -306,6 +306,8 @@ fun WaveformView(
                 val laneH = 18f * density
                 val top = h - laneH - 2 * density
                 textPaint.textSize = 11f * density
+                // Bus frames (CAN, LIN) read as hex; serial text as characters.
+                val hexBytes = decoded.any { it.kind == DecodedKind.ID }
                 for (d in decoded) {
                     val x0 = xOf(d.tStart)
                     val x1 = xOf(d.tEnd)
@@ -323,7 +325,7 @@ fun WaveformView(
                     val l = max(0f, x0)
                     val r = min(w, max(x1, x0 + 3 * density))
                     nc.drawRoundRect(l, top, r, top + laneH, 4 * density, 4 * density, fillPaint)
-                    val label = d.label(hex = false)
+                    val label = d.label(hex = hexBytes)
                     val tw = textPaint.measureText(label)
                     if (r - l > tw + 4 * density) {
                         textPaint.color = color.toArgb()
