@@ -844,6 +844,7 @@ private fun MeasurePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Un
     val trend by vm.trend.collectAsState()
     val limits by vm.trendLimits.collectAsState()
     val limitStats by vm.limitStats.collectAsState()
+    var histogram by remember { mutableStateOf(false) }
     Panel("Measurements (all samples, on the phone)", onClose) {
         SwitchRow("Show on the plot", view.showMeasurements) { v -> vm.updateView { it.copy(showMeasurements = v) } }
         SectionTitle("Follow one measurement over time")
@@ -866,6 +867,8 @@ private fun MeasurePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Un
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
                 )
+                SwitchRow("Histogram (jitter, noise, two states)", histogram) { histogram = it }
+                if (histogram) TrendHistogram(vals, t.measurement.unit, Modifier.fillMaxWidth().height(90.dp))
             } else {
                 Text("Collecting…", color = Palette.textDim, fontSize = 12.sp)
             }
