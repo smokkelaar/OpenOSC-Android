@@ -31,6 +31,10 @@ jobs:
           java-version: '21'
 
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Save the dependency cache from work branches too: fewer downloads from Maven
+          # Central, which answers busy runners with 429 Too Many Requests.
+          cache-read-only: false
 
       - name: DSP library host tests
         run: |
@@ -107,6 +111,12 @@ jobs:
           mkdir -p dist-extra
           RC=0
           ./gradlew :app:testDebugUnitTest --tests '*ScreenshotTour*' --tests '*PipTour*' --no-daemon --stacktrace 2>&1 | tee dist-extra/ui-screenshots.log || RC=$?
+          # A download refused by Maven Central (429) is not a test failure: wait and try once more.
+          if [ $RC -ne 0 ] && grep -q "status code 429\|Could not download" dist-extra/ui-screenshots.log; then
+            sleep 60
+            RC=0
+            ./gradlew :app:testDebugUnitTest --tests '*ScreenshotTour*' --tests '*PipTour*' --no-daemon --stacktrace 2>&1 | tee dist-extra/ui-screenshots.log || RC=$?
+          fi
           if ls app/build/screenshots/*.png >/dev/null 2>&1; then
             (cd app/build/screenshots && zip -q "$GITHUB_WORKSPACE/dist-extra/ui-screenshots.zip" *.png)
           fi
