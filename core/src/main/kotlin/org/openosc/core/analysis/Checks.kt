@@ -65,6 +65,11 @@ enum class CheckKind(val title: String, val hint: String, val group: CheckGroup 
         "CH1 on the injector's control wire (the one the ECU switches to ground), with the 10× probe: the switch-off spike reaches 60–80 V. Engine idling or cranking.",
         group = CheckGroup.CAR,
     ),
+    IGNITION(
+        "Ignition coil (primary)",
+        "CH1 on the coil's negative terminal (the wire the ECU or igniter switches to ground) with the 10× probe set to 10×: the firing spike reaches 200–400 V. Engine running or cranking. A coil-on-plug with a built-in igniter (a 5 V trigger wire) has no primary to probe.",
+        group = CheckGroup.CAR,
+    ),
     LAMBDA(
         "Lambda (O2) sensor",
         "CH1 on the signal wire of a narrowband (zirconia) sensor, engine warm at about 2000 rpm. It should swing between below 0.2 and above 0.8 V, fast and about once a second or more.",
@@ -157,6 +162,9 @@ object Checks {
         CheckKind.CABLE -> CheckSetup(ac = false, voltsPerDiv = 0.5, secondsPerDiv = 200e-9, triggerLevel = 0.8, triggerPositionPercent = 10.0)
         // −10 to 70 V on screen, one pulse with its spike and the needle's bump; only triggered frames.
         CheckKind.INJECTOR -> CheckSetup(ac = false, voltsPerDiv = 10.0, secondsPerDiv = 1e-3, triggerLevel = 7.0, triggerRising = false, triggerPositionPercent = 20.0, offset = -30.0, normal = true)
+        // 0–350 V on screen (0 V three divisions down), 5 ms of dwell before the spike and 5 ms of
+        // spark and ringing after it; only triggered frames.
+        CheckKind.IGNITION -> CheckSetup(ac = false, voltsPerDiv = 50.0, secondsPerDiv = 1e-3, triggerLevel = 100.0, offset = -150.0, normal = true)
         // 0–1.6 V and ten seconds on screen (rolling).
         CheckKind.LAMBDA -> CheckSetup(ac = false, voltsPerDiv = 0.2, secondsPerDiv = 1.0, triggerLevel = 0.45, offset = -0.8)
         // A few revolutions of a wheel at idle on screen.

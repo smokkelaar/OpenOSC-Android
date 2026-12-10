@@ -280,6 +280,14 @@ class ScreenshotTour {
         waitFor(15000, "the switch-mode verdict") { compose.onAllNodesWithText("Control loop").fetchSemanticsNodes().isNotEmpty() }
         settle(1500)
         shot("10l-scope-switcher")
+        // The primary of an ignition coil: dwell, spike, spark line and the coil's ringing.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Ignition coil (primary)").performScrollTo().performClick()
+        compose.onNodeWithText("Good coil").performScrollTo().performClick()
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the ignition verdict") { compose.onAllNodesWithText("Coil oscillations").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10m-scope-ignition")
         compose.onNodeWithText("Close").performClick()
         // Search: one capture with a glitch on the 1 kHz sine; pulses above 1.5 V find it.
         val en = vm.engine.value!!

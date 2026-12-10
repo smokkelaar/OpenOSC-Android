@@ -22,7 +22,7 @@ Filter the issues by labels. Combine several to narrow down, for example:
 | `device:` | Meter it can be verified with | `zt703s`, `zt706s`, `wireless-module` |
 | `android:` | Android versions we want reports from | `any`, `8-9`, `10-11`, `12-13`, `14-15`, `16` |
 | `phone:` | Phone features needed | `usb-otg`, `bluetooth-le`, `wifi`, `microphone` |
-| `gear:` | Test gear needed | `probes`, `x10-probe`, `power-supply`, `mcu-board`, `components`, `car`, `can-bus`, `speaker`, `led-lamp`, `servo`, `i2c-device`, `battery`, `transformer`, `bldc-motor`, `pulse-tester`, `reference-clock`, ... |
+| `gear:` | Test gear needed | `probes`, `x10-probe`, `power-supply`, `mcu-board`, `components`, `car`, `can-bus`, `speaker`, `led-lamp`, `servo`, `i2c-device`, `battery`, `transformer`, `bldc-motor`, `pulse-tester`, `reference-clock`, `dc-dc-converter`, ... |
 | `area:` | Part of the app | `scope`, `meter`, `generator`, `bode`, `checks`, `car`, `decoders`, `tools`, `connection` |
 | `good-first-test` | Needs nothing beyond the meter, a phone and the probes | |
 | `safety:high-voltage` | Mains or more than 60 V DC: only with the right experience and isolation | |

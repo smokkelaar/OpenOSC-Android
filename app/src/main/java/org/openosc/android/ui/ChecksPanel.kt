@@ -157,6 +157,10 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                     val t = p?.traces?.get(1)
                     remember(p) { org.openosc.core.analysis.CarSensors.injector(t?.samples(), t?.dt ?: 0.0) }
                 }
+                CheckKind.IGNITION -> {
+                    val t = p?.traces?.get(1)
+                    remember(p) { org.openosc.core.analysis.Ignition.check(t?.samples(), t?.dt ?: 0.0) }
+                }
                 CheckKind.LAMBDA -> {
                     val t = p?.traces?.get(1)
                     remember(p) { org.openosc.core.analysis.CarSensors.lambda(t?.samples(), t?.dt ?: 0.0) }
@@ -310,17 +314,19 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (demo && (k == CheckKind.CHARGING || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.INJECTOR || k == CheckKind.LAMBDA)) {
+        if (demo && (k == CheckKind.CHARGING || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.INJECTOR || k == CheckKind.IGNITION || k == CheckKind.LAMBDA)) {
             val options = when (k) {
                 CheckKind.CHARGING -> listOf("REST", "RUN", "DIODE")
                 CheckKind.CRANKING -> listOf("CRANK")
                 CheckKind.INJECTOR -> listOf("INJECTOR", "INJWEAK")
+                CheckKind.IGNITION -> listOf("IGNITION", "IGNWEAK")
                 CheckKind.LAMBDA -> listOf("LAMBDA", "LAZY")
                 else -> listOf("WHEEL")
             }
             val names = mapOf(
                 "REST" to "Engine off", "RUN" to "Running", "DIODE" to "Bad diode", "CRANK" to "A start, one weak cylinder",
                 "WHEEL" to "Crankshaft sensor at idle", "INJECTOR" to "Good injector", "INJWEAK" to "Shorted turns",
+                "IGNITION" to "Good coil", "IGNWEAK" to "Coil with shorted turns",
                 "LAMBDA" to "Good sensor", "LAZY" to "Lazy sensor",
             )
             ChoiceRow("Demo car", options, demoCar ?: "", { names[it] ?: it }, Palette.ok) { m ->
