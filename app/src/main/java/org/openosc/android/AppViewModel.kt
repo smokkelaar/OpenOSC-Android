@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -457,7 +458,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         connect("USB") {
             if (!UsbPermission.request(ctx, manager, device)) throw IllegalStateException("USB access was not allowed")
-            UsbCdcTransport.open(manager, device)
+            UsbCdcTransport.open(manager, device).also {
+                usbConnectedAt = System.currentTimeMillis()
+                appendLog(". USB opened: ${device.productName ?: "?"} (${device.deviceName})")
+            }
         }
     }
 
@@ -531,6 +535,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     engine.linkBytesPerSecond = 6_000.0
                 } else if (transport is TcpTransport) {
                     engine.linkBytesPerSecond = 300_000.0
+                }
+                val safe = safeConnect.value && transport !is DemoInstrument
+                safeLink = safe
+                if (safe) {
+                    engine.pointsCap = minOf(engine.pointsCap, 1000)
+                    engine.deepFetchBudget = minOf(engine.deepFetchBudget, 16_384)
+                    engine.overviewEnabled = false
+                    engine.firmwareMeasurementsEnabled = false
+                    engine.minFrameIntervalMs = 250
+                    appendLog(". safe connection: small frames, about 4 per second, no multimeter")
                 }
                 _engine.value = engine
                 _meter.value = MeterControl(session, scope)
@@ -697,10 +711,69 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         updateView { it.copy(reference = false) }
     }
 
+    private val logClock = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.ROOT)
+
+    /** Adds a line with the phone's time, so a log shows when the link went away. */
     fun appendLog(line: String) {
-        val cur = _log.value
-        _log.value = if (cur.size >= 400) cur.drop(100) + line else cur + line
+        val stamped = synchronized(logClock) { logClock.format(java.util.Date()) } + " " + line
+        _log.update { cur -> if (cur.size >= 2000) cur.drop(500) + stamped else cur + stamped }
     }
+
+    /** The whole log as text, with the app version and phone model on top, for a bug report. */
+    fun logReport(): String = buildString {
+        append("OpenOSC Android ${org.openosc.android.BuildConfig.VERSION_NAME}\n")
+        append("Phone: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})\n")
+        append("Safe connection: ${if (safeConnect.value) "on" else "off"}\n")
+        engine.value?.info?.value?.let { append("Instrument: $it\n") }
+        append("\n")
+        _log.value.forEach { append(it).append('\n') }
+    }
+
+    /**
+     * Safe connection: the least traffic that still shows a trace. No multimeter (no parallel
+     * mode), no overview strip or firmware measurements, small frames at about 4 per second.
+     * For a meter that drops the link or restarts while the app talks to it.
+     */
+    val safeConnect = MutableStateFlow(prefs.getBoolean("safeConnect", false))
+
+    fun setSafeConnect(on: Boolean) {
+        safeConnect.value = on
+        prefs.edit().putBoolean("safeConnect", on).apply()
+    }
+
+    /** The present link was opened as a safe connection. */
+    @Volatile
+    private var safeLink = false
+
+    // Crash-loop guard: a meter that restarts re-enumerates on USB, and plugging in connects at
+    // once, so a meter that restarts because of the app would restart again and again.
+    private var usbConnectedAt = 0L
+    private var quickUsbDrops = 0
+
+    /** Called when Android reports the meter left the USB bus. */
+    fun onUsbDetached() {
+        val c = _connection.value
+        val since = if (usbConnectedAt > 0) System.currentTimeMillis() - usbConnectedAt else -1L
+        appendLog("! USB device detached" + if (since >= 0) " ${since / 1000.0} s after connecting" else "")
+        if (since in 0..30_000) quickUsbDrops++ else quickUsbDrops = 0
+        usbConnectedAt = 0L
+        if (c is Connection.Connected || c is Connection.Connecting) {
+            if (_session.value?.description?.startsWith("USB") == true || c is Connection.Connecting) {
+                disconnect()
+                _connection.value = Connection.Failed(
+                    "The meter left the USB bus" + (if (since >= 0) " ${since / 1000} s after connecting" else "") +
+                        ". It may have restarted. Try the safe connection, and share the log if it happens again.",
+                )
+            }
+        }
+    }
+
+    fun onUsbAttached() {
+        appendLog(". USB device attached")
+    }
+
+    /** Whether plugging in may connect by itself: not after two quick drops in a row. */
+    fun autoConnectAllowed(): Boolean = quickUsbDrops < 2
 
     fun requestPip(content: PipContent) {
         pipContent.value = content
@@ -906,10 +979,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun meterNeeded(screenVisible: Boolean) {
         val m = _meter.value ?: return
         val floating = pip.value && pipContent.value == PipContent.METER
+        // Safe connection: no parallel mode (SYST:PAR ON starts the DMM next to the scope).
+        if (safeLink) {
+            m.stop()
+            return
+        }
         if (screenVisible || floating || view.value.meterOverlay || assistant.options.value.logging || assistant.dischargeRunning || testNeedsMeter) m.start() else m.stop()
     }
 
+    private val usbEvents = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: android.content.Intent) {
+            @Suppress("DEPRECATION")
+            val d = intent.getParcelableExtra<android.hardware.usb.UsbDevice>(UsbManager.EXTRA_DEVICE)
+            if (d != null && !UsbCdcTransport.isOpenOsc(d)) return
+            when (intent.action) {
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> onUsbDetached()
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> onUsbAttached()
+            }
+        }
+    }
+
+    init {
+        val filter = android.content.IntentFilter().apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+        }
+        androidx.core.content.ContextCompat.registerReceiver(app, usbEvents, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
     override fun onCleared() {
+        try {
+            getApplication<Application>().unregisterReceiver(usbEvents)
+        } catch (_: Exception) {
+        }
         assistant.release()
         disconnect()
         super.onCleared()
