@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.openosc.android.AppViewModel
 import org.openosc.core.scope.Units
+import org.openosc.core.share.LiveAccess
+import org.openosc.core.share.LiveServer
 import org.openosc.core.testplan.StepKind
 import org.openosc.core.testplan.TestPlanText
 
@@ -199,6 +201,8 @@ fun TestProcedureCard(vm: AppViewModel) {
 @Composable
 fun LiveShareCard(vm: AppViewModel) {
     val urls by vm.liveUrls.collectAsState()
+    val access by vm.liveAccess.collectAsState()
+    val key by vm.liveKey.collectAsState()
     Card("Show on a computer") {
         Text(
             "Serves the live trace, measurements and meter reading as a web page on the local network. Open the address in a browser " +
@@ -207,6 +211,46 @@ fun LiveShareCard(vm: AppViewModel) {
             fontSize = 12.sp,
         )
         SwitchRow("Share the live view", urls.isNotEmpty()) { vm.setLiveShare(it) }
+        ChoiceRow("Password in the address", LiveAccess.entries.toList(), access, {
+            when (it) {
+                LiveAccess.RANDOM -> "New each time"
+                LiveAccess.FIXED -> "My own"
+                LiveAccess.OPEN -> "None"
+            }
+        }) { vm.setLiveAccess(it) }
+        when (access) {
+            LiveAccess.RANDOM -> Text(
+                "A new random key every time sharing starts: reopen the new address after the app restarts.",
+                color = Palette.textDim,
+                fontSize = 12.sp,
+            )
+            LiveAccess.FIXED -> {
+                var text by remember(key) { mutableStateOf(key) }
+                val valid = LiveServer.validKey(text.trim())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it.take(32) },
+                        label = { Text("Password (4 to 32 of a–z, 0–9, - _ .)") },
+                        singleLine = true,
+                        isError = !valid,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (text.trim() != key) ActionButton("Save") { if (!vm.setLiveKey(text)) text = key }
+                }
+                Text(
+                    "The address stays the same after the app restarts, so a bookmark or an open browser tab keeps working.",
+                    color = Palette.textDim,
+                    fontSize = 12.sp,
+                )
+            }
+            LiveAccess.OPEN -> Text(
+                "No password: anyone on this network can watch the live view (they cannot change anything). " +
+                    "Use it only on a network you trust, such as the phone's own hotspot.",
+                color = Palette.warn,
+                fontSize = 12.sp,
+            )
+        }
         if (urls.isNotEmpty()) {
             androidx.compose.foundation.text.selection.SelectionContainer {
                 Column {

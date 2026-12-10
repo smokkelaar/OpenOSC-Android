@@ -61,4 +61,40 @@ class LiveServerTest {
         }
         assertTrue(!srv.running)
     }
+    @Test
+    fun openOrOwnKeyKeepsTheAddress() {
+        val snap = LiveSnapshot("OpenOSC live · test", emptyList(), null, null, null, emptyList())
+        // No key: the plain address, and the page asks for its data without one.
+        val open = LiveServer({ snap }, token = LiveServer.keyFor(org.openosc.core.share.LiveAccess.OPEN, "ignored"))
+        val port = open.start(0)
+        try {
+            assertEquals("/", open.path)
+            val (code, html) = get("http://127.0.0.1:$port/")
+            assertEquals(200, code)
+            assertTrue(html.contains("fetch('/data',"), "the page fetches /data without a key")
+            assertEquals(200, get("http://127.0.0.1:$port/data").first)
+        } finally {
+            open.stop()
+        }
+        // The user's own key: the same address every start.
+        val fixed = LiveServer.keyFor(org.openosc.core.share.LiveAccess.FIXED, "bench-42")
+        assertEquals("bench-42", fixed)
+        val srv = LiveServer({ snap }, token = fixed)
+        val p2 = srv.start(0)
+        try {
+            assertEquals("/?t=bench-42", srv.path)
+            assertEquals(403, get("http://127.0.0.1:$p2/data").first)
+            assertEquals(200, get("http://127.0.0.1:$p2/data?t=bench-42").first)
+            assertTrue(get("http://127.0.0.1:$p2/?t=bench-42").second.contains("fetch('/data?t=bench-42',"))
+        } finally {
+            srv.stop()
+        }
+        // A key that cannot go into an address as it is, or is too short, is replaced by a random one.
+        for (bad in listOf("ab", "with space", "naïve", "a&b=c", "x".repeat(33))) {
+            assertTrue(!LiveServer.validKey(bad), bad)
+            val k = LiveServer.keyFor(org.openosc.core.share.LiveAccess.FIXED, bad)!!
+            assertTrue(k != bad && LiveServer.validKey(k), k)
+        }
+        assertTrue(LiveServer.keyFor(org.openosc.core.share.LiveAccess.RANDOM, "bench-42") != "bench-42")
+    }
 }

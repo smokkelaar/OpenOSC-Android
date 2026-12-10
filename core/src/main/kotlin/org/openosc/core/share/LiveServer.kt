@@ -35,14 +35,21 @@ class LiveSnapshot(
 )
 
 /**
+ * Who may open the live page. RANDOM: a new key in the address every time sharing starts.
+ * FIXED: the user's own key (a password in the address), the same after a restart. OPEN: no
+ * key, anyone on the network can watch.
+ */
+enum class LiveAccess { RANDOM, FIXED, OPEN }
+
+/**
  * Shows the phone's live scope and meter in any browser on the same network: the phone keeps
  * the USB or Bluetooth link and serves a small page that redraws the trace a few times a
- * second, for a laptop on the bench, a projector in class or a second pair of eyes. Read-only,
- * off by default, and every request needs the random token in the address.
+ * second, for a laptop on the bench, a projector in class or a second pair of eyes. Read-only
+ * and off by default. Every request needs the [token] in the address, unless it is null (open).
  */
 class LiveServer(
     private val snapshot: () -> LiveSnapshot?,
-    private val token: String = newToken(),
+    private val token: String? = newToken(),
 ) {
     private var server: ServerSocket? = null
     private var pool = Executors.newCachedThreadPool { r -> Thread(r, "openosc-live").apply { isDaemon = true } }
@@ -53,7 +60,7 @@ class LiveServer(
 
     val running: Boolean get() = server?.isClosed == false
     val port: Int get() = server?.localPort ?: -1
-    val path: String get() = "/?t=$token"
+    val path: String get() = token?.let { "/?t=$it" } ?: "/"
 
     /** Starts listening on [port] (0 picks a free one); returns the port. */
     fun start(port: Int = 8080): Int {
@@ -104,7 +111,7 @@ class LiveServer(
             val t = query.split('&').firstOrNull { it.startsWith("t=") }?.removePrefix("t=")
             val out = sock.getOutputStream()
             if (parts.getOrNull(0) != "GET") return respond(out, 405, "text/plain", "GET only")
-            if (t != token) return respond(out, 403, "text/plain", "Open the address shown in the app (it carries a key).")
+            if (token != null && t != token) return respond(out, 403, "text/plain", "Open the address shown in the app (it carries a key).")
             requests++
             when (path) {
                 "/" -> respond(out, 200, "text/html; charset=utf-8", page(token))
@@ -133,6 +140,16 @@ class LiveServer(
     companion object {
         /** At most this many points per trace go to the browser (min/max kept per bucket). */
         const val MAX_POINTS = 1200
+
+        /** A key a person can type: 4 to 32 letters, digits, '-', '_' or '.', so it goes into an address as it is. */
+        fun validKey(key: String): Boolean = key.length in 4..32 && key.all { (it in 'a'..'z') || (it in 'A'..'Z') || (it in '0'..'9') || it in "-_." }
+
+        /** The key for [access]: a new random one, the [kept] one (a new one when that is not valid), or none. */
+        fun keyFor(access: LiveAccess, kept: String?): String? = when (access) {
+            LiveAccess.RANDOM -> newToken()
+            LiveAccess.FIXED -> kept?.takeIf { validKey(it) } ?: newToken()
+            LiveAccess.OPEN -> null
+        }
 
         fun newToken(): String {
             val r = SecureRandom()
@@ -216,7 +233,7 @@ class LiveServer(
             append("]}")
         }
 
-        private fun page(token: String): String = PAGE.replace("__TOKEN__", token)
+        private fun page(token: String?): String = PAGE.replace("__QUERY__", token?.let { "?t=$it" } ?: "")
 
         private val PAGE = """
 <!DOCTYPE html>
@@ -247,7 +264,7 @@ function draw(d){const w=c.clientWidth*devicePixelRatio,h=c.clientHeight*deviceP
  g.font=(13*devicePixelRatio)+'px ui-monospace,monospace';let y=18*devicePixelRatio;
  for(const t of d.traces){g.fillStyle=t.color;g.fillText(t.name+'  '+fmt(t.vdiv,'V')+'/div',8*devicePixelRatio,y);y+=18*devicePixelRatio}
  if(tpd){g.fillStyle='#E6EDF3';g.textAlign='right';g.fillText(fmt(tpd,'s')+'/div',w-8*devicePixelRatio,18*devicePixelRatio);g.textAlign='left'}}
-async function tick(){try{const r=await fetch('/data?t=__TOKEN__',{cache:'no-store'});const d=await r.json();
+async function tick(){try{const r=await fetch('/data__QUERY__',{cache:'no-store'});const d=await r.json();
  document.getElementById('title').textContent=d.title;document.getElementById('meter').textContent=d.meter||'';
  document.getElementById('lines').textContent=d.lines.join('\n');draw(d);const now=performance.now();
  document.getElementById('st').textContent=last?Math.round(1000/(now-last))+' fps':'live';last=now}
