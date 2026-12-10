@@ -33,6 +33,19 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handleIntent(intent)
         addOnPictureInPictureModeChangedListener { info -> vm.setPip(info.isInPictureInPictureMode) }
         lifecycleScope.launch { vm.pipRequests.collect { enterPip() } }
+        // The first long measurement asks once for notifications, so its progress shows with the screen off.
+        lifecycleScope.launch {
+            MeasurementService.status.collect { text -> if (text != null) askNotificationsOnce() }
+        }
+    }
+
+    private var askedNotifications = false
+
+    private fun askNotificationsOnce() {
+        if (askedNotifications || android.os.Build.VERSION.SDK_INT < 33) return
+        askedNotifications = true
+        val perm = android.Manifest.permission.POST_NOTIFICATIONS
+        if (checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(perm), 7032)
     }
 
     /** A small floating window with the reading or the trace, over a datasheet or schematic. */

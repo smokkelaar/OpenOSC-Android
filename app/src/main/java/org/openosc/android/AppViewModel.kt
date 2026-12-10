@@ -36,6 +36,7 @@ import org.openosc.core.analysis.ProcessedFrame
 import org.openosc.core.analysis.ProcessingOptions
 import org.openosc.core.bode.BodeControl
 import org.openosc.core.bode.PhoneSweep
+import org.openosc.core.scope.Units
 import org.openosc.core.demo.DemoInstrument
 import org.openosc.core.dmm.MeterControl
 import org.openosc.core.dsp.FftWindow
@@ -179,6 +180,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val processor = FrameProcessor()
 
     init {
+        // Long measurements keep the app in the foreground (service and notification) so they
+        // go on with the screen off.
+        viewModelScope.launch(Dispatchers.Default) {
+            var last: String? = null
+            while (true) {
+                val text = longMeasurementStatus()
+                if (text != last) {
+                    MeasurementService.update(getApplication(), text)
+                    last = text
+                }
+                kotlinx.coroutines.delay(1000)
+            }
+        }
         viewModelScope.launch {
             val frames = _engine.flatMapLatest { e -> e?.frame ?: flowOf<Frame?>(null) }
             combine(frames, processing) { f, o -> f to o }.conflate().collectLatest { (f, o) ->
@@ -562,6 +576,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             else -> return false
         }
         return true
+    }
+
+    /** What a long-running measurement is doing, for the foreground notification; null when none runs. */
+    private fun longMeasurementStatus(): String? {
+        if (connection.value !is Connection.Connected) return null
+        val sweep = _phoneSweep.value?.state?.value
+        if (sweep?.running == true) {
+            return "Sweep: point ${sweep.step} of ${sweep.total}" + (sweep.currentHz?.let { " at ${Units.format(it, "Hz", 3)}" } ?: "")
+        }
+        val reading = _meter.value?.reading?.value
+        val value = reading?.let { r -> if (r.overload) "OL" else Units.format(r.value, r.function?.unit ?: "", 4) }
+        if (assistant.dischargeRunning) {
+            val d = assistant.dischargeState.value
+            return "Battery test: " + listOfNotNull(
+                d?.volts?.let { Units.format(it, "V", 4) },
+                d?.mAh?.let { "%.0f mAh".format(it) },
+                d?.elapsedS?.let { "%d:%02d".format((it / 60).toInt(), (it % 60).toInt()) },
+            ).joinToString(" · ")
+        }
+        if (assistant.options.value.logging) return "Logging the meter: ${value ?: "--"} · ${assistant.log.value.size} readings"
+        return null
     }
 
     /** Whether leaving the app should open the floating window. */

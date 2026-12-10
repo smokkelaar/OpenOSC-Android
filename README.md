@@ -103,6 +103,8 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Volume keys or a Bluetooth camera-shutter remote as hands-free buttons: run/stop and
   single on the scope, hold and capture on the meter.
 - Share pictures and CSV files straight to chat, mail or Drive.
+- Long measurements (battery test, meter log, sweep) keep running with the screen off or
+  the app in the background, with their progress in a notification.
 
 **Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
 files, settings, parts on the component tester, and a filter, a woofer and other parts for
