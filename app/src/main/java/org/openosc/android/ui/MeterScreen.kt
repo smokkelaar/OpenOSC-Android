@@ -143,11 +143,17 @@ fun MeterScreen(vm: AppViewModel) {
         SwitchRow("Volume keys or a Bluetooth shutter remote: up = HOLD, down = capture the reading", volumeKeys) { vm.setVolumeKeys(it) }
 
         if (opts.autoCapture || captures.isNotEmpty()) {
+            // Sorted parts land here too, each with its verdict.
             SectionTitle("Captured test points (${captures.size})")
             captures.takeLast(30).forEachIndexed { i, c ->
                 Text(
-                    "${i + 1}.  ${Units.format(c.value, c.function?.unit ?: "", 5)}   ${c.function?.label ?: ""}",
-                    color = Palette.text,
+                    "${i + 1}.  ${Units.format(c.value, c.function?.unit ?: "", 5)}   ${c.function?.label ?: ""}" +
+                        (c.note.takeIf { it in setOf("PASS", "LOW", "HIGH") }?.let { "   $it" } ?: ""),
+                    color = when (c.note) {
+                        "PASS" -> Palette.ok
+                        "LOW", "HIGH" -> Palette.bad
+                        else -> Palette.text
+                    },
                     fontFamily = FontFamily.Monospace,
                     fontSize = 14.sp,
                 )
