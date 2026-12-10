@@ -1,5 +1,7 @@
 package org.openosc.android
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -79,7 +81,7 @@ class ScreenshotTour {
                 // What the screen showed, for the CI log, and a picture of it.
                 val texts = try {
                     compose.onAllNodes(androidx.compose.ui.test.isRoot().not()).fetchSemanticsNodes()
-                        .flatMap { n -> n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.map { it.text } ?: emptyList() }
+                        .flatMap { n -> n.config.getOrNull(SemanticsProperties.Text)?.map { t -> t.text } ?: emptyList<String>() }
                         .distinct().take(60).joinToString(" | ")
                 } catch (e: Throwable) {
                     "?"
