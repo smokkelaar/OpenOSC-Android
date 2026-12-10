@@ -91,11 +91,13 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
     // The demo puts its 1 µF capacitor behind R on CH1 for the step check; take it off again on leaving.
     var demoRc by remember { mutableStateOf(false) }
     var demoCar by remember { mutableStateOf<String?>(null) }
+    var demoLamp by remember { mutableStateOf<String?>(null) }
     DisposableEffect(e) {
         onDispose {
             vm.lastCheck.value = null
             if (demoRc) e.command("DEMO:PART OFF")
             if (demoCar != null) e.command("DEMO:CAR OFF")
+            if (demoLamp != null) e.command("DEMO:LIGHT OFF")
         }
     }
 
@@ -118,6 +120,10 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                     val t = p?.traces?.get(1)
                     val avg = remember(nominal) { org.openosc.core.analysis.TdrCheck.Averager() }
                     remember(p, nominal) { org.openosc.core.analysis.TdrCheck.check(t?.samples(), t?.dt ?: 0.0, nominal, avg) }
+                }
+                CheckKind.LIGHT -> {
+                    val t = p?.traces?.get(1)
+                    remember(p, nominal) { org.openosc.core.analysis.LightFlicker.check(t?.samples(), t?.dt ?: 0.0, nominal) }
                 }
                 CheckKind.SPEED -> {
                     val t = p?.traces?.get(1)
@@ -165,6 +171,13 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             for (c in CheckKind.entries) Choice(c.title, c == kind) {
                 kind = c
                 armed = false
+                // The previous check's demo part, car or lamp would cover the new one's signal.
+                if (demoRc) e.command("DEMO:PART OFF")
+                if (demoCar != null) e.command("DEMO:CAR OFF")
+                if (demoLamp != null) e.command("DEMO:LIGHT OFF")
+                demoRc = false
+                demoCar = null
+                demoLamp = null
             }
         }
         if (k == null) {
@@ -172,7 +185,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             return@Panel
         }
         Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
-        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE) {
+        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT) {
             OutlinedTextField(
                 value = nominalText,
                 onValueChange = { nominalText = it },
@@ -184,6 +197,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                             CheckKind.CRANKING -> "Cylinders (optional), e.g. 4"
                             CheckKind.SPEED -> "Pulses per revolution (not needed for a 60−2 wheel)"
                             CheckKind.CABLE -> "Velocity factor (0.66 coax, 0.82 foam coax, 0.65 twisted pair)"
+                            CheckKind.LIGHT -> "Dark level in volts (optional), if the covered sensor does not read 0 V"
                             else -> "Resistor (optional), e.g. 10k: gives C = τ/R"
                         },
                     )
@@ -205,6 +219,13 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             ChoiceRow("Demo car", options, demoCar ?: "", { names[it] ?: it }, Palette.ok) { m ->
                 demoCar = m
                 e.command("DEMO:CAR $m")
+            }
+        }
+        if (demo && k == CheckKind.LIGHT) {
+            val names = mapOf("STEADY" to "Good LED lamp", "CHEAP" to "Cheap LED lamp", "PWM" to "PWM dimmer")
+            ChoiceRow("Demo lamp", names.keys.toList(), demoLamp ?: "", { names[it] ?: it }, Palette.ok) { m ->
+                demoLamp = m
+                e.command("DEMO:LIGHT $m")
             }
         }
         if (k == CheckKind.LOGIC || k == CheckKind.BOUNCE) {

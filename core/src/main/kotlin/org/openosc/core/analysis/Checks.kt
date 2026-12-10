@@ -46,6 +46,10 @@ enum class CheckKind(val title: String, val hint: String) {
         "Speed sensor (rpm)",
         "CH1 on a Hall, optical or inductive pickup (a crankshaft sensor, an ABS wheel, a fan's tach wire). A trigger wheel like 60−2 is recognised by itself; otherwise enter the pulses per revolution.",
     ),
+    LIGHT(
+        "Light flicker",
+        "A photodiode or a small solar cell with a 1–10 kΩ resistor across it on CH1, facing the lamp (covered, it should read 0 V). Gives the flicker, the IEEE 1789 risk and the stroboscopic visibility (SVM). Set V/div so the trace fills the screen.",
+    ),
     CABLE(
         "Cable length (TDR)",
         "The generator's square through a 50 Ω resistor into the cable; CH1 on the cable's input. The echo from the far end gives its length and whether it is open or shorted; the length is averaged over frames, and ETS (Display) gives finer steps.",
@@ -90,6 +94,8 @@ object Checks {
         // A few revolutions of a wheel at idle on screen.
         CheckKind.SPEED -> CheckSetup(ac = true, voltsPerDiv = 2.0, secondsPerDiv = 20e-3, triggerLevel = 0.0)
         // 0–16 V on screen: 2 V/div with the trace four divisions down.
+        // 0–1.6 V on screen and ten periods of 100 Hz; AUTO sweep, so steady light shows too.
+        CheckKind.LIGHT -> CheckSetup(ac = false, voltsPerDiv = 0.2, secondsPerDiv = 5e-3, triggerLevel = 0.4, offset = -0.8)
         CheckKind.CHARGING -> CheckSetup(ac = false, voltsPerDiv = 2.0, secondsPerDiv = 2e-3, triggerLevel = 13.0, offset = -8.0)
         CheckKind.CRANKING -> CheckSetup(
             ac = false, voltsPerDiv = 2.0, secondsPerDiv = 0.2, triggerLevel = 11.0, triggerRising = false,

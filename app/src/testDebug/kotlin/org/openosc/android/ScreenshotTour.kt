@@ -191,6 +191,14 @@ class ScreenshotTour {
         waitFor(15000, "the cable's echo") { compose.onAllNodesWithText("Mean of").fetchSemanticsNodes().isNotEmpty() }
         settle(2500)
         shot("10b-scope-cable")
+        // Light flicker: the demo's cheap LED lamp.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Light flicker").performScrollTo().performClick()
+        compose.onNodeWithText("Cheap LED lamp").performScrollTo().performClick()
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the flicker verdict") { compose.onAllNodesWithText("Stroboscopic visibility (SVM)").fetchSemanticsNodes().isNotEmpty() }
+        settle(2000)
+        shot("10c-scope-light")
         compose.onNodeWithText("Close").performClick()
     }
 

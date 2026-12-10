@@ -149,6 +149,9 @@ class DemoInstrument(
     // CH1 on a car battery (DEMO:CAR REST|RUN|DIODE|CRANK|OFF) for the car checks.
     private var car = "OFF"
 
+    // CH1 on a photodiode under a lamp (DEMO:LIGHT STEADY|CHEAP|PWM|OFF) for the flicker check.
+    private var light = "OFF"
+
     private fun carLevel(t: Double): Double {
         fun bridge(fe: Double, open: Boolean): Double {
             val a = sin(2 * PI * fe * t)
@@ -292,7 +295,9 @@ class DemoInstrument(
     private fun yinc(ch: Int) = chScale[ch - 1] * 3.0 / 80.0
 
     private fun signal(ch: Int, t: Double, phase: Double): Double = when (ch) {
-        1 -> if (car != "OFF") carLevel(if (car == "CRANK") t else t + phase / (2 * PI * 1000.0)) else {
+        1 -> if (light != "OFF") {
+            org.openosc.core.analysis.LightFlicker.lamp(light, t + phase / (2 * PI * 1000.0)) + 0.003 * random.nextGaussian()
+        } else if (car != "OFF") carLevel(if (car == "CRANK") t else t + phase / (2 * PI * 1000.0)) else {
             val w = 2 * PI * signalFrequency1
             1.0 * sin(w * t + phase) + 0.05 * sin(3 * w * t + 3 * phase) + 0.01 * random.nextGaussian()
         }
@@ -870,6 +875,7 @@ class DemoInstrument(
             }
             "SOUR:ARB:POIN" -> reply(arbCodes.size.toString())
             "DEMO:SIG2" -> if (query) reply(sig2) else setBus(arg.trim().uppercase())
+            "DEMO:LIGHT" -> if (query) reply(light) else light = arg.trim().uppercase().takeIf { it in listOf("STEADY", "CHEAP", "PWM") } ?: "OFF"
             "DEMO:CAR" -> if (query) reply(car) else car = arg.trim().uppercase().takeIf { it in listOf("REST", "RUN", "DIODE", "CRANK", "WHEEL") } ?: "OFF"
             "DEMO:GLITCH" -> if (query) reply(glitchFrames.toString()) else glitchFrames = arg.trim().toIntOrNull()?.coerceIn(0, 100) ?: 1
             "DEMO:PART" -> if (query) reply(demoPart ?: "OFF") else {
