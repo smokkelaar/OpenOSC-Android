@@ -66,6 +66,10 @@ fun ConnectScreen(vm: AppViewModel) {
             color = Palette.textDim,
             fontSize = 14.sp,
         )
+        // No meter at hand: the demo is one tap away instead of at the bottom of the page.
+        if (connection !is Connection.Connecting) {
+            androidx.compose.material3.TextButton(onClick = { vm.connectDemo() }) { Text("No meter here? Try the demo") }
+        }
 
         when (val c = connection) {
             is Connection.Connecting -> Row(verticalAlignment = Alignment.CenterVertically) {
