@@ -105,6 +105,11 @@ enum class CheckKind(val title: String, val hint: String, val group: CheckGroup 
         "CH1 on the battery's own terminals (not on the load's wires). With the scope rolling, connect a known load resistor for a second or two, then disconnect it. Enter the resistor and the battery's voltage, e.g. 2.2/3.7.",
         group = CheckGroup.POWER,
     ),
+    SWITCHER(
+        "Switch-mode converter",
+        "CH1 on the switch node of a buck or boost converter (where the switch, the diode and the inductor meet), the ground on the converter's ground with the probe's spring, not the long lead. Enter the input and output voltage, e.g. 12/5. Shows the switching frequency and duty, continuous or discontinuous current, skipped pulses and a control loop that oscillates.",
+        group = CheckGroup.POWER,
+    ),
     POWERUP(
         "Power-up of supply rails",
         "CH1 on the first rail and CH2 on a second one (optional), both grounds on the board's ground, then switch the board on: the capture starts as CH1 rises. Enter the rail voltages, e.g. 3.3/1.8, to check the levels too.",
@@ -180,6 +185,13 @@ object Checks {
         CheckKind.BATTERY -> {
             val vdiv = ceil125((nominal ?: 4.2) * 1.05 / 8)
             CheckSetup(ac = false, voltsPerDiv = vdiv, secondsPerDiv = 0.5, triggerLevel = (nominal ?: 4.2) * 0.5, offset = -4 * vdiv)
+        }
+        // 0 V three divisions down, the input within the seven above; 200 µs on screen: a hundred
+        // periods of 500 kHz, and a few of a control loop that oscillates at 10 kHz or more.
+        CheckKind.SWITCHER -> {
+            val vin = nominal ?: 12.0
+            val vdiv = ceil125(vin * 1.1 / 7)
+            CheckSetup(ac = false, voltsPerDiv = vdiv, secondsPerDiv = 20e-6, triggerLevel = vin / 2, offset = -3 * vdiv)
         }
         // 0 V three divisions down and room for the highest rail with 30 % overshoot; 10 ms on screen.
         CheckKind.POWERUP -> {

@@ -271,6 +271,15 @@ class ScreenshotTour {
         waitFor(25000, "the battery reading") { compose.onAllNodesWithText("Ohmic (load on)").fetchSemanticsNodes().isNotEmpty() }
         settle(1500)
         shot("10k-scope-battery")
+        // A buck converter whose control loop oscillates.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Switch-mode converter").performScrollTo().performClick()
+        compose.onNodeWithText("Loop oscillates").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("12/5")
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the switch-mode verdict") { compose.onAllNodesWithText("Control loop").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10l-scope-switcher")
         compose.onNodeWithText("Close").performClick()
         // Search: one capture with a glitch on the 1 kHz sine; pulses above 1.5 V find it.
         val en = vm.engine.value!!

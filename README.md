@@ -96,6 +96,13 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   starts too early, resets or confuses chips), the overshoot, the time to settle within 2 %,
   a rail that had not discharged before the start (no power-on reset), the levels against the
   nominal ones, and the order and delay between the two rails.
+- Switch-mode converters on the switch node (a buck's or boost's switch, diode and inductor):
+  the switching frequency and duty, and with the input and output voltage entered how far the
+  duty is above the lossless value; continuous or discontinuous inductor current (the node then
+  rings around the output, with the ring's frequency); skipped pulses and long pauses (burst
+  mode, or hiccup from a short); a duty that swings slowly from pulse to pulse, the sign of an
+  unstable control loop and most often of a dried-out output capacitor; and the edge spikes.
+  The scope's own timing steps are taken into account, so the sampling is not taken for jitter.
 - Battery internal resistance from a load step, like the testers for 18650 cells: with the
   scope rolling, a known load resistor goes on for a second or two; the instant drop (and
   rise when it goes off) gives the ohmic resistance, the further sag the chemistry's
@@ -199,7 +206,7 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 
 **Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
 files, settings, parts on the component tester, and a filter, a woofer and other parts for
-the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, an I²C clock with weak or strong pull-ups, a board switching on its 3.3 and 1.8 V rails, a 1 MHz clock with spread spectrum or jitter, a 230/12 V mains transformer, a 14-pole brushless motor, a 100 µH coil on a pulse tester, an 18650 cell under a switched load, a car battery, injectors and lambda sensors for the car checks, and a UART,
+the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, an I²C clock with weak or strong pull-ups, a board switching on its 3.3 and 1.8 V rails, a 1 MHz clock with spread spectrum or jitter, a 230/12 V mains transformer, a 14-pole brushless motor, a 100 µH coil on a pulse tester, an 18650 cell under a switched load, a 12 → 5 V buck converter (steady, light load, skipping or with an oscillating loop), a car battery, injectors and lambda sensors for the car checks, and a UART,
 CAN or LIN bus on CH2 for the decoders), so the whole app can be tried without a meter.
 
 ## Connecting

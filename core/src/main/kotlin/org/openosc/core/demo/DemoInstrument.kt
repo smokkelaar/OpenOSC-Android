@@ -164,6 +164,9 @@ class DemoInstrument(
     // CH1 on the shunt of a coil pulse tester (DEMO:COIL GOOD|SAT|OFF).
     private var coil = "OFF"
 
+    // CH1 on the switch node of a 12 → 5 V buck at 500 kHz (DEMO:SMPS GOOD|DCM|SKIP|LOOP|OFF).
+    private var smps = "OFF"
+
     // CH1 and CH2 on a brushless motor's phases A and B against C (DEMO:MOTOR GOOD|SHORT|OFF).
     private var motor = "OFF"
 
@@ -324,6 +327,8 @@ class DemoInstrument(
             org.openosc.core.analysis.BatteryIr.demoCell(t + clock() / 1e9) + 0.02 * random.nextGaussian()
         } else if (coil != "OFF") {
             org.openosc.core.analysis.CoilSaturation.demoShunt(coil, t) + 0.003 * random.nextGaussian()
+        } else if (smps != "OFF") {
+            org.openosc.core.analysis.SwitchNode.demoNode(smps, t) + 0.03 * random.nextGaussian()
         } else if (motor != "OFF") {
             org.openosc.core.analysis.MotorCheck.demoLine(motor, 1, t) + 0.02 * random.nextGaussian()
         } else if (mains != "OFF") {
@@ -933,6 +938,7 @@ class DemoInstrument(
             "DEMO:I2C" -> if (query) reply(num(i2cPullUp)) else i2cPullUp = arg.trim().toDoubleOrNull()?.coerceIn(100.0, 1e6) ?: 0.0
             "DEMO:BATTERY" -> if (query) reply(if (battery) "ON" else "OFF") else battery = arg.trim().uppercase() == "ON"
             "DEMO:COIL" -> if (query) reply(coil) else coil = arg.trim().uppercase().takeIf { it in listOf("GOOD", "SAT") } ?: "OFF"
+            "DEMO:SMPS" -> if (query) reply(smps) else smps = arg.trim().uppercase().takeIf { it in listOf("GOOD", "DCM", "SKIP", "LOOP") } ?: "OFF"
             "DEMO:MOTOR" -> if (query) reply(motor) else motor = arg.trim().uppercase().takeIf { it in listOf("GOOD", "SHORT") } ?: "OFF"
             "DEMO:MAINS" -> if (query) reply(mains) else mains = arg.trim().uppercase().takeIf { it in listOf("CLEAN", "FLAT", "BAD") } ?: "OFF"
             "DEMO:CLOCK" -> if (query) reply(demoClock) else demoClock = arg.trim().uppercase().takeIf { it in listOf("SSC", "PJ", "CLEAN") } ?: "OFF"

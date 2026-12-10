@@ -114,6 +114,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:MOTOR OFF")
                 e.command("DEMO:COIL OFF")
                 e.command("DEMO:BATTERY OFF")
+                e.command("DEMO:SMPS OFF")
             }
         }
     }
@@ -127,6 +128,8 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             CheckKind.MAINS -> org.openosc.core.analysis.MainsQuality.parseRatio(nominalText)
             // The battery check's field is "load/voltage": the voltage sets V/div.
             CheckKind.BATTERY -> org.openosc.core.analysis.BatteryIr.parse(nominalText).second
+            // The switch-mode check's field is "input/output": the input sets V/div and the trigger.
+            CheckKind.SWITCHER -> org.openosc.core.analysis.SwitchNode.parse(nominalText).first
             else -> nominal
         }
         // The verdict comes first, so it stays in view in the short panel while measuring.
@@ -185,6 +188,13 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                     val t = p?.traces?.get(1)
                     remember(p, nominalText) {
                         org.openosc.core.analysis.BatteryIr.check(t?.samples(), t?.dt ?: 0.0, org.openosc.core.analysis.BatteryIr.parse(nominalText).first)
+                    }
+                }
+                CheckKind.SWITCHER -> {
+                    val t = p?.traces?.get(1)
+                    remember(p, nominalText) {
+                        val (vin, vout) = org.openosc.core.analysis.SwitchNode.parse(nominalText)
+                        org.openosc.core.analysis.SwitchNode.check(t?.samples(), t?.dt ?: 0.0, vin, vout)
                     }
                 }
                 CheckKind.COIL -> {
@@ -254,6 +264,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:MOTOR OFF")
                 e.command("DEMO:COIL OFF")
                 e.command("DEMO:BATTERY OFF")
+                e.command("DEMO:SMPS OFF")
             }
             demoRc = false
             demoCar = null
@@ -271,7 +282,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             return@Panel
         }
         Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
-        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP || k == CheckKind.MAINS || k == CheckKind.MOTOR || k == CheckKind.COIL || k == CheckKind.BATTERY) {
+        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP || k == CheckKind.MAINS || k == CheckKind.MOTOR || k == CheckKind.COIL || k == CheckKind.BATTERY || k == CheckKind.SWITCHER) {
             OutlinedTextField(
                 value = nominalText,
                 onValueChange = { nominalText = it },
@@ -289,6 +300,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                             CheckKind.MOTOR -> "Magnet poles, e.g. 14 (12N14P)"
                             CheckKind.COIL -> "Shunt and supply, e.g. 0.1/12"
                             CheckKind.BATTERY -> "Load resistor and battery voltage, e.g. 2.2/3.7"
+                            CheckKind.SWITCHER -> "Input and output voltage, e.g. 12/5"
                             CheckKind.LIGHT -> "Dark level in volts (optional), if the covered sensor does not read 0 V"
                             else -> "Resistor (optional), e.g. 10k: gives C = τ/R"
                         },
@@ -351,6 +363,13 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                     demoSignal = m
                     e.command("DEMO:COIL $m")
                 }
+            }
+        }
+        if (demo && k == CheckKind.SWITCHER) {
+            val names = mapOf("GOOD" to "Steady (CCM)", "DCM" to "Light load (DCM)", "SKIP" to "Skips pulses", "LOOP" to "Loop oscillates")
+            ChoiceRow("Demo 12 → 5 V buck at 500 kHz", names.keys.toList(), demoSignal ?: "", { names[it] ?: it }, Palette.ok) { m ->
+                demoSignal = m
+                e.command("DEMO:SMPS $m")
             }
         }
         if (demo && k == CheckKind.BATTERY) {
