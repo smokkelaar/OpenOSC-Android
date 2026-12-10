@@ -84,6 +84,9 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   best Q values.
 - Thru calibration: clip both probes to the generator once, and later sweeps divide out the
   gain and phase difference between the two channels.
+- **Acoustic sweep**: the generator drives an amplifier and loudspeaker, and the phone's own
+  microphone (unprocessed audio source where available) hears each tone: a near-field
+  frequency response with the woofer's F3, next to its impedance curve.
 
 **Tools**
 - Screenshot of the meter's screen, saved as PNG.

@@ -176,6 +176,14 @@ class ScreenshotTour {
         settle(800)
         compose.onNodeWithTag("impedance-plot").performScrollTo()
         shot("32-impedance-speaker")
+        compose.onNodeWithText("Setup").performScrollTo().performClick()
+        compose.onNodeWithText("Acoustic (microphone)").performScrollTo().performClick()
+        compose.onNodeWithText("Start sweep").performScrollTo().performClick()
+        settle(500)
+        waitFor(90_000, "the acoustic sweep") { vm.phoneSweep.value?.state?.value?.let { !it.running && it.samples.isNotEmpty() } == true }
+        settle(800)
+        compose.onNodeWithTag("phone-bode-plot").performScrollTo()
+        shot("33-acoustic-woofer")
     }
 
     @Test

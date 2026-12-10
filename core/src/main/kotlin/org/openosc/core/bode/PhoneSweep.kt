@@ -39,6 +39,19 @@ enum class SweepMode(val label: String) {
 
     /** Generator → sense resistor → part → COM, CH1 on the part, CH2 on the generator: |Z| and phase. */
     IMPEDANCE("Impedance"),
+
+    /** Generator → amplifier → loudspeaker, CH1 on the drive, the phone's microphone listens: relative level. */
+    ACOUSTIC("Acoustic (microphone)"),
+}
+
+/**
+ * Something that hears the generator's tone, such as the phone's microphone: the amplitude of
+ * [freq] over a fresh stretch of at least [minPeriods] periods, in its own units. Null when it
+ * cannot listen.
+ */
+interface ToneMeter {
+    suspend fun amplitude(freq: Double, minPeriods: Int = 20): Double?
+    fun close() {}
 }
 
 data class SweepPlan(
@@ -96,6 +109,9 @@ object PhoneSweepMath {
 
     /** Impedance far above or below the sense resistor: the value is rough. */
     const val FLAG_OUT_OF_RANGE = 0x10
+
+    /** A level without a usable phase (the microphone path has an unknown delay). */
+    const val FLAG_NO_PHASE = 0x400
 
     /** Smallest 1-2-5 time base that shows at least [periods] periods on the 10-division screen. */
     fun timeScaleFor(f: Double, periods: Double = 4.0): Double {
@@ -268,7 +284,7 @@ object PhoneSweepMath {
         calAt(cal, s.freq)?.let { c -> h = div(h[0], h[1], c[0], c[1]) }
         val mag = hypot(h[0], h[1])
         val gainOk = s.flags and BodeParser.INVALID_GAIN == 0 && mag > 0
-        val phaseOk = gainOk && s.flags and FLAG_WEAK_CH2 == 0
+        val phaseOk = gainOk && s.flags and (FLAG_WEAK_CH2 or FLAG_NO_PHASE) == 0
         return BodePoint(
             s.freq,
             if (gainOk) 20 * log10(mag) else null,
@@ -320,7 +336,7 @@ object PhoneSweepMath {
                     if (i + 1 < z.size - 1) gaps += i + 1
                 }
             }
-            SweepMode.RESPONSE -> {
+            SweepMode.RESPONSE, SweepMode.ACOUSTIC -> {
                 val g = s.map { response(it, cal).gainDb }
                 val valid = g.withIndex().filter { it.value != null }
                 if (valid.size < 4) return emptyList()
@@ -349,8 +365,8 @@ object PhoneSweepMath {
     fun toCsv(samples: List<SweepSample>, mode: SweepMode, senseOhms: Double, cal: List<SweepSample>?): String = buildString {
         val sorted = samples.sortedBy { it.freq }
         when (mode) {
-            SweepMode.RESPONSE -> {
-                append("frequency_Hz,gain_dB,phase_deg,ch1_V,ch2_V,flags\n")
+            SweepMode.RESPONSE, SweepMode.ACOUSTIC -> {
+                append(if (mode == SweepMode.ACOUSTIC) "frequency_Hz,level_dB,phase_deg,ch1_V,microphone,flags\n" else "frequency_Hz,gain_dB,phase_deg,ch1_V,ch2_V,flags\n")
                 for (s in sorted) {
                     val p = response(s, cal)
                     append(s.freq).append(',').append(p.gainDb ?: "").append(',').append(p.phaseDeg ?: "").append(',')
@@ -565,7 +581,13 @@ data class PhoneSweepState(
 ) {
     val progress: Float get() = if (total > 0) step.toFloat() / total else 0f
     val sorted: List<SweepSample> get() = samples.sortedBy { it.freq }
-    fun response(): List<BodePoint> = sorted.map { PhoneSweepMath.response(it, calibration) }
+    fun response(): List<BodePoint> {
+        if (plan.mode != SweepMode.ACOUSTIC) return sorted.map { PhoneSweepMath.response(it, calibration) }
+        // The microphone's units are arbitrary: show the level relative to the loudest point.
+        val raw = sorted.map { PhoneSweepMath.response(it) }
+        val top = raw.mapNotNull { it.gainDb }.maxOrNull() ?: 0.0
+        return raw.map { p -> p.copy(gainDb = p.gainDb?.let { it - top }) }
+    }
     fun impedance(): List<ImpedancePoint> = sorted.map { PhoneSweepMath.impedance(it, plan.senseOhms, calibration) }
 }
 
@@ -590,8 +612,11 @@ class PhoneSweep(
 
     val running: Boolean get() = job?.isActive == true
 
-    fun start(plan: SweepPlan, calibrate: Boolean = false) {
-        if (running) return
+    fun start(plan: SweepPlan, calibrate: Boolean = false, tone: ToneMeter? = null) {
+        if (running) {
+            tone?.close()
+            return
+        }
         val freqs = plan.frequencies()
         _state.value = _state.value.copy(
             running = true,
@@ -603,7 +628,13 @@ class PhoneSweep(
             currentHz = null,
             message = null,
         )
-        job = scope.launch { sweep(plan, freqs, calibrate) }
+        job = scope.launch {
+            try {
+                sweep(plan, freqs, calibrate && plan.mode != SweepMode.ACOUSTIC, tone)
+            } finally {
+                tone?.close()
+            }
+        }
     }
 
     fun stop() {
@@ -631,7 +662,7 @@ class PhoneSweep(
         val func: String?,
     )
 
-    private suspend fun sweep(plan: SweepPlan, freqs: List<Double>, calibrate: Boolean) {
+    private suspend fun sweep(plan: SweepPlan, freqs: List<Double>, calibrate: Boolean, tone: ToneMeter?) {
         val s0 = engine.settings.value
         val saved = Saved(
             s0?.timeScale,
@@ -678,14 +709,19 @@ class PhoneSweep(
                     val frames = freshFrames(plan.averages.coerceIn(1, 16), now() + plan.settleMs, ts)
                     if (frames.isEmpty()) return SweepSample(f, 0.0, 0.0, 0.0, 0.0, PhoneSweepMath.FLAG_NO_FRAME)
                     var changed = false
-                    if (tries < 5) for (ch in 1..2) {
+                    // The acoustic sweep leaves CH2 free; only CH1 (the drive) needs a range.
+                    if (tries < 5) for (ch in if (plan.mode == SweepMode.ACOUSTIC) 1..1 else 1..2) {
                         val t = frames.last().trace(ch) ?: continue
                         PhoneSweepMath.rangeFor(t)?.let { v ->
                             engine.setChannelScale(ch, v)
                             changed = true
                         }
                     }
-                    if (!changed) return PhoneSweepMath.combine(f, frames)
+                    if (!changed) {
+                        val sample = PhoneSweepMath.combine(f, frames)
+                        if (plan.mode != SweepMode.ACOUSTIC) return sample
+                        return acoustic(sample, tone?.amplitude(f))
+                    }
                     tries++
                 }
             }
@@ -719,6 +755,14 @@ class PhoneSweep(
                 onFinished?.invoke()
             }
         }
+    }
+
+    /** The microphone's level over CH1's drive amplitude; no phase. */
+    private fun acoustic(s: SweepSample, mic: Double?): SweepSample {
+        if (mic == null || s.ch1Volts <= 0) return s.copy(re = 0.0, im = 0.0, flags = s.flags or PhoneSweepMath.FLAG_NO_FRAME)
+        var flags = (s.flags and PhoneSweepMath.FLAG_WEAK_CH2.inv()) or PhoneSweepMath.FLAG_NO_PHASE
+        if (mic < 1e-5) flags = flags or PhoneSweepMath.FLAG_WEAK_CH2
+        return SweepSample(s.freq, mic / s.ch1Volts, 0.0, s.ch1Volts, mic, flags)
     }
 
     private fun publish(samples: List<SweepSample>, calibrate: Boolean, step: Int, total: Int) {

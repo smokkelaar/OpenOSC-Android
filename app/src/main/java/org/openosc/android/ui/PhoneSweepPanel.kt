@@ -3,6 +3,8 @@
 package org.openosc.android.ui
 
 import android.graphics.Paint
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.openosc.android.AppViewModel
 import org.openosc.android.Connection
+import org.openosc.android.audio.MicToneMeter
 import org.openosc.core.bode.BodeAnalysis
 import org.openosc.core.bode.ImpedanceAnalysis
 import org.openosc.core.bode.ImpedanceKind
@@ -53,6 +56,8 @@ import org.openosc.core.bode.ImpedanceSummary
 import org.openosc.core.bode.PhoneSweepMath
 import org.openosc.core.bode.SweepMode
 import org.openosc.core.bode.SweepPlan
+import org.openosc.core.bode.ToneMeter
+import org.openosc.core.demo.DemoToneMeter
 import org.openosc.core.scope.Units
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -93,17 +98,34 @@ fun PhoneSweepPanel(vm: AppViewModel) {
 
     fun plan() = SweepPlan(startHz = range.first, stopHz = range.second, pointsPerDecade = density, averages = averages, mode = mode, senseOhms = sense)
 
-    fun start(calibrate: Boolean) {
+    fun launch(calibrate: Boolean, tone: ToneMeter?) {
         if (demo) {
             val part = when {
-                calibrate -> "THRU"
+                calibrate || mode == SweepMode.ACOUSTIC -> "THRU"
                 mode == SweepMode.RESPONSE -> "FILTER"
                 else -> demoPart
             }
             engine?.command("DEMO:PART $part,${sense.toInt()}")
         }
         showSetup = false
-        ps.start(plan(), calibrate)
+        note = null
+        ps.start(plan(), calibrate, tone)
+    }
+
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val mic = if (granted) MicToneMeter.open(context) else null
+        if (mic != null) launch(false, mic) else note = "The acoustic sweep needs the microphone."
+    }
+
+    fun start(calibrate: Boolean) {
+        if (mode != SweepMode.ACOUSTIC || calibrate) return launch(calibrate, null)
+        if (demo) return launch(false, DemoToneMeter())
+        if (!MicToneMeter.hasPermission(context)) {
+            askMic.launch(android.Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        val mic = MicToneMeter.open(context)
+        if (mic == null) note = "The microphone could not be opened." else launch(false, mic)
     }
 
     val resultMode = st.plan.mode
@@ -124,14 +146,23 @@ fun PhoneSweepPanel(vm: AppViewModel) {
             LinearProgressIndicator(progress = { st.progress }, modifier = Modifier.fillMaxWidth())
         }
         st.message?.let { Text(it, color = if (it.startsWith("Thru")) Palette.ok else Palette.warn, fontSize = 12.sp) }
+        note?.let { Text(it, color = Palette.textDim, fontSize = 12.sp) }
 
         // Results first; the setup folds away once there is something to look at.
         if (hasResults) {
-            if (resultMode == SweepMode.RESPONSE) {
+            if (resultMode != SweepMode.IMPEDANCE) {
                 val points = remember(st.samples, st.calibration) { st.response() }
                 val summary = remember(points) { BodeAnalysis.analyze(points) }
                 BodePlot(points, summary, Modifier.fillMaxWidth().height(300.dp).testTag("phone-bode-plot"), emptyText = "Measuring…")
                 summary?.let { SummaryCard(it) }
+                if (resultMode == SweepMode.ACOUSTIC) {
+                    Text(
+                        "Level relative to the loudest point, no phase. Phone microphones roll off below about 100 Hz and above 10 kHz, " +
+                            "so treat the ends with care; the lower −3 dB corner of a woofer is its F3.",
+                        color = Palette.textDim,
+                        fontSize = 12.sp,
+                    )
+                }
             } else {
                 val points = remember(st.samples, st.calibration) { st.impedance() }
                 val re = Units.parse(reText)?.takeIf { it > 0 }
@@ -143,22 +174,29 @@ fun PhoneSweepPanel(vm: AppViewModel) {
                 ActionButton("Sweep again", Palette.ok) { start(false) }
                 ActionButton(if (showSetup) "Hide setup" else "Setup") { showSetup = !showSetup }
                 val csv = { PhoneSweepMath.toCsv(st.samples, resultMode, st.plan.senseOhms, st.calibration).toByteArray() }
-                val name = if (resultMode == SweepMode.RESPONSE) "openosc-sweep" else "openosc-impedance"
+                val name = when (resultMode) {
+                    SweepMode.RESPONSE -> "openosc-sweep"
+                    SweepMode.IMPEDANCE -> "openosc-impedance"
+                    SweepMode.ACOUSTIC -> "openosc-acoustic"
+                }
                 ActionButton("Export CSV") { saveCsv("$name-${stamp()}.csv", csv()) }
                 ActionButton("Share") { note = shareBytes(context, "$name-${stamp()}.csv", "text/csv", csv())?.let { "Share failed: $it" } }
             }
-            note?.let { Text(it, color = Palette.textDim, fontSize = 12.sp) }
         }
 
         if (!st.running && (!hasResults || showSetup)) {
             ChoiceRow("Measure", SweepMode.entries.toList(), mode, { it.label }) { mode = it }
             Text(
-                if (mode == SweepMode.RESPONSE) {
-                    "Wiring: generator output into the circuit and to CH1, the circuit's output to CH2, grounds to COM. " +
-                        "The phone steps the generator, picks the time base and V/div for every frequency, and measures gain and phase from both channels."
-                } else {
-                    "Wiring: generator output → sense resistor → part → COM. CH1 on the part (between the resistor and the part), CH2 on the generator output. " +
-                        "Pick a sense resistor near the part's impedance: 10–100 Ω for a loudspeaker, more for small capacitors and coils."
+                when (mode) {
+                    SweepMode.RESPONSE ->
+                        "Wiring: generator output into the circuit and to CH1, the circuit's output to CH2, grounds to COM. " +
+                            "The phone steps the generator, picks the time base and V/div for every frequency, and measures gain and phase from both channels."
+                    SweepMode.IMPEDANCE ->
+                        "Wiring: generator output → sense resistor → part → COM. CH1 on the part (between the resistor and the part), CH2 on the generator output. " +
+                            "Pick a sense resistor near the part's impedance: 10–100 Ω for a loudspeaker, more for small capacitors and coils."
+                    SweepMode.ACOUSTIC ->
+                        "Wiring: generator output → amplifier → loudspeaker, CH1 on the amplifier input. Hold the phone's microphone 2–5 cm from the " +
+                            "centre of the cone (near field) in a quiet room. The phone hears each tone and plots the level against frequency."
                 },
                 color = Palette.textDim,
                 fontSize = 12.sp,
@@ -180,14 +218,18 @@ fun PhoneSweepPanel(vm: AppViewModel) {
                     FlowRow { for ((code, label) in DEMO_IMPEDANCE) Choice(label, code == demoPart) { demoPart = code } }
                 }
             } else if (demo) {
-                Text("Demo: a two-pole 1 kHz low-pass filter sits between CH1 and CH2.", color = Palette.textDim, fontSize = 12.sp)
+                Text(
+                    if (mode == SweepMode.RESPONSE) "Demo: a two-pole 1 kHz low-pass filter sits between CH1 and CH2." else "Demo: the microphone hears a closed-box woofer.",
+                    color = Palette.textDim,
+                    fontSize = 12.sp,
+                )
             }
             FlowRow {
                 ActionButton("Start sweep", Palette.ok) { start(false) }
-                ActionButton("Thru calibration") { start(true) }
-                if (st.calibration != null) ActionButton("Clear calibration", Palette.warn) { ps.clearCalibration() }
+                if (mode != SweepMode.ACOUSTIC) ActionButton("Thru calibration") { start(true) }
+                if (st.calibration != null && mode != SweepMode.ACOUSTIC) ActionButton("Clear calibration", Palette.warn) { ps.clearCalibration() }
             }
-            Text(
+            if (mode != SweepMode.ACOUSTIC) Text(
                 if (st.calibration != null) {
                     "Calibrated: ${st.calibration!!.size} points. Results are corrected for the difference between the two channels."
                 } else {

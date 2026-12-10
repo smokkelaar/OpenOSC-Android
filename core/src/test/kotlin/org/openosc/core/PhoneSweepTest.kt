@@ -188,3 +188,31 @@ class PhoneSweepDemoTest {
         assertTrue(sqrt(sp.f1Hz * sp.f2Hz) in 45.0..65.0)
     }
 }
+
+class AcousticSweepTest {
+    @Test
+    fun demoMicrophoneHearsAClosedBox() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val session = ScpiSession(DemoInstrument())
+        val engine = ScopeEngine(session, scope)
+        try {
+            engine.start()
+            withTimeout(5000) { engine.frame.first { it != null && it.kind == FrameKind.WAVE } }
+            session.command("DEMO:PART THRU,100")
+            val sweep = PhoneSweep(session, engine, scope)
+            sweep.start(SweepPlan(startHz = 10.0, stopHz = 2_000.0, pointsPerDecade = 10, averages = 1, settleMs = 0, mode = SweepMode.ACOUSTIC), tone = org.openosc.core.demo.DemoToneMeter())
+            val st = withTimeout(90_000) { sweep.state.first { !it.running && it.samples.isNotEmpty() } }
+            val pts = st.response()
+            assertTrue(pts.all { it.phaseDeg == null }, "the microphone gives no phase")
+            assertEquals(0.0, pts.mapNotNull { it.gainDb }.max(), 1e-9)
+            val sum = BodeAnalysis.analyze(pts)!!
+            assertEquals(FilterKind.HIGH_PASS, sum.kind)
+            // A closed box with Qtc 0.7 is −3 dB near its resonance.
+            assertEquals(55.0, sum.lowCornerHz!!, 8.0)
+            assertEquals(2, sum.order)
+        } finally {
+            engine.stop()
+            scope.cancel()
+        }
+    }
+}
