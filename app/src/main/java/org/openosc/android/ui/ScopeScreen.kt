@@ -73,7 +73,7 @@ import org.openosc.core.scope.ScopeEngine
 import org.openosc.core.scope.Units
 import kotlin.math.max
 
-private enum class ScopePanel { CH1, CH2, TRIG, MATH, FFT, DECODE, CURSOR, MEAS, SEARCH, CHECK, EYE, POWER, CAPTURE, DISPLAY }
+private enum class ScopePanel { CH1, CH2, TRIG, MATH, FFT, DECODE, CURSOR, MEAS, SEARCH, TIMING, CHECK, EYE, POWER, CAPTURE, DISPLAY }
 
 @Composable
 fun ScopeScreen(vm: AppViewModel) {
@@ -333,6 +333,7 @@ fun ScopeScreen(vm: AppViewModel) {
                         ScopePanel.CURSOR -> CursorPanel(vm) { panel = null }
                         ScopePanel.MEAS -> MeasurePanel(vm, processed) { panel = null }
                         ScopePanel.SEARCH -> SearchPanel(vm, processed, stopped, window) { panel = null }
+                        ScopePanel.TIMING -> TimingPanel(vm, processed, stopped) { panel = null }
                         ScopePanel.CHECK -> ChecksPanel(vm, processed) { panel = null }
                         ScopePanel.EYE -> EyePanel(vm, processed) { panel = null }
                         ScopePanel.POWER -> PowerPanel(vm, processed) { panel = null }
@@ -363,6 +364,7 @@ fun ScopeScreen(vm: AppViewModel) {
             Choice("Cursors", panel == ScopePanel.CURSOR || view.cursors != CursorMode.OFF, Palette.cursor) { toggle(ScopePanel.CURSOR) }
             Choice("Measure", panel == ScopePanel.MEAS) { toggle(ScopePanel.MEAS) }
             Choice("Search", panel == ScopePanel.SEARCH) { toggle(ScopePanel.SEARCH) }
+            Choice("Jitter", panel == ScopePanel.TIMING) { toggle(ScopePanel.TIMING) }
             Choice("Checks", panel == ScopePanel.CHECK, Palette.ok) { toggle(ScopePanel.CHECK) }
             Choice("Eye", panel == ScopePanel.EYE) { toggle(ScopePanel.EYE) }
             Choice("Power", panel == ScopePanel.POWER || processing.power != null, Palette.warn) { toggle(ScopePanel.POWER) }

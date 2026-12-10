@@ -255,6 +255,13 @@ class ScreenshotTour {
         settle(1500)
         shot("10e-scope-search")
         compose.onNodeWithText("Close").performClick()
+        // Jitter: the demo's spread-spectrum clock, one capture.
+        compose.onNodeWithText("Jitter").performScrollTo().performClick()
+        compose.onNodeWithText("Spread-spectrum").performScrollTo().performClick()
+        waitFor(15000, "the timing analysis") { compose.onAllNodesWithText("Spread-spectrum clock", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10g-scope-jitter")
+        compose.onNodeWithText("Close").performClick()
         en.run()
     }
 

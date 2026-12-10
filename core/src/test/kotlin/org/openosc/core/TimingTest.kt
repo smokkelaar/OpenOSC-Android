@@ -1,6 +1,8 @@
 package org.openosc.core
 
 import org.openosc.core.analysis.Timing
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlin.math.PI
 import kotlin.math.floor
 import kotlin.math.sin
@@ -81,5 +83,37 @@ class TimingTest {
         assertEquals(123.4e3, r.frequency, 5.0)
         assertNull(Timing.analyze(capture(2000) { sin(2 * PI * 1e5 * it) }, 0.0, dt))
         assertNull(Timing.analyze(capture { 1.0 }, 0.0, dt))
+    }
+}
+
+class TimingDemoTest {
+    @Test
+    fun theDemoClocks() = kotlinx.coroutines.runBlocking {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+        val engine = org.openosc.core.scope.ScopeEngine(org.openosc.core.scpi.ScpiSession(org.openosc.core.demo.DemoInstrument()), scope)
+        try {
+            engine.start()
+            kotlinx.coroutines.withTimeout(5000) { engine.frame.first { it != null } }
+            engine.setChannelScale(1, 1.0)
+            engine.setChannelOffset(1, -1.5)
+            engine.setTimeScale(10e-6)
+            engine.setTriggerSource(1)
+            engine.setTriggerLevel(1.65)
+            for ((clock, start) in listOf("SSC" to "Spread-spectrum clock", "PJ" to "Periodic jitter at 200 kHz", "CLEAN" to "Clean clock")) {
+                engine.command("DEMO:CLOCK $clock")
+                kotlinx.coroutines.delay(400)
+                val seq = engine.frame.value?.seq ?: 0
+                engine.single()
+                // Stopped: the whole raw record is fetched, as the app shows it.
+                val f = kotlinx.coroutines.withTimeout(15000) { engine.record.first { it != null && it.seq > seq } }!!
+                val t = f.trace(1)!!
+                val r = assertNotNull(Timing.analyze(t.min, t.t0, t.dt), "$clock ${t.count} at ${t.dt}")
+                assertTrue(r.summary.startsWith(start), "$clock ${t.count} at ${t.dt}: ${r.summary} tie ${r.tieRms} floor ${r.floor}")
+                engine.run()
+            }
+        } finally {
+            engine.stop()
+            scope.cancel()
+        }
     }
 }

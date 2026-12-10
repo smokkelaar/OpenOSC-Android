@@ -158,6 +158,9 @@ class DemoInstrument(
     // CH1 and CH2 on a board's 3.3 and 1.8 V rails as it is switched on (DEMO:RAILS GOOD|DIP|OVER|OFF).
     private var rails = "OFF"
 
+    // CH1 on a 1 MHz clock (DEMO:CLOCK SSC|PJ|CLEAN|OFF): spread-spectrum, periodic jitter or clean.
+    private var demoClock = "OFF"
+
     private fun carLevel(t: Double): Double {
         fun bridge(fe: Double, open: Boolean): Double {
             val a = sin(2 * PI * fe * t)
@@ -305,7 +308,9 @@ class DemoInstrument(
     private fun yinc(ch: Int) = chScale[ch - 1] * 3.0 / 80.0
 
     private fun signal(ch: Int, t: Double, phase: Double): Double = when (ch) {
-        1 -> if (rails != "OFF") {
+        1 -> if (demoClock != "OFF") {
+            org.openosc.core.analysis.Timing.demoClock(demoClock, t) + 0.01 * random.nextGaussian()
+        } else if (rails != "OFF") {
             org.openosc.core.analysis.PowerUp.demoRail(rails, 1, t) + 0.01 * random.nextGaussian()
         } else if (i2cPullUp > 0) {
             org.openosc.core.analysis.I2cBus.clockSignal(t, 100e3, i2cPullUp) + 0.01 * random.nextGaussian()
@@ -904,6 +909,7 @@ class DemoInstrument(
             "SOUR:ARB:POIN" -> reply(arbCodes.size.toString())
             "DEMO:SIG2" -> if (query) reply(sig2) else setBus(arg.trim().uppercase())
             "DEMO:I2C" -> if (query) reply(num(i2cPullUp)) else i2cPullUp = arg.trim().toDoubleOrNull()?.coerceIn(100.0, 1e6) ?: 0.0
+            "DEMO:CLOCK" -> if (query) reply(demoClock) else demoClock = arg.trim().uppercase().takeIf { it in listOf("SSC", "PJ", "CLEAN") } ?: "OFF"
             "DEMO:RAILS" -> if (query) reply(rails) else rails = arg.trim().uppercase().takeIf { it in listOf("GOOD", "DIP", "OVER") } ?: "OFF"
             "DEMO:LIGHT" -> if (query) reply(light) else light = arg.trim().uppercase().takeIf { it in listOf("STEADY", "CHEAP", "PWM") } ?: "OFF"
             "DEMO:CAR" -> if (query) reply(car) else car = arg.trim().uppercase().takeIf { it in listOf("REST", "RUN", "DIODE", "CRANK", "WHEEL", "INJECTOR", "INJWEAK", "LAMBDA", "LAZY") } ?: "OFF"
