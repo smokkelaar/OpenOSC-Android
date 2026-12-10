@@ -620,6 +620,12 @@ private fun FftPanel(vm: AppViewModel, logAxis: Boolean, onLog: (Boolean) -> Uni
         ChoiceRow("Window", FftWindow.entries.toList(), processing.fftWindow, { it.label }) { w -> vm.updateProcessing { it.copy(fftWindow = w) } }
         SwitchRow("Logarithmic frequency axis", logAxis, onLog)
         SwitchRow("Waterfall: the spectrum over time", waterfall, onWaterfall)
+        ChoiceRow("Average (in power)", listOf(1, 4, 16, 64), processing.fftAverage, { if (it == 1) "Off" else "$it" }) { n ->
+            vm.updateProcessing { it.copy(fftAverage = n) }
+        }
+        SwitchRow("Max hold (grey): keeps the highest level of each frequency", processing.fftMaxHold) { on ->
+            vm.updateProcessing { it.copy(fftMaxHold = on) }
+        }
         Text("Uses every fetched sample (up to the resolution set under Display), not the meter's 2K-point FFT. Flat top gives the most accurate levels.", color = Palette.textDim, fontSize = 12.sp)
     }
 }

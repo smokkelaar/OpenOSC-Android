@@ -7,7 +7,17 @@ enum class FftWindow(val code: Int, val label: String) {
     RECT(0, "Rectangular"), HANN(1, "Hann"), HAMMING(2, "Hamming"), BLACKMAN(3, "Blackman"), FLATTOP(4, "Flat top")
 }
 
-class Spectrum(val dbv: FloatArray, val bins: Int, val binHz: Double, val peakHz: Double, val peakDbv: Double)
+class Spectrum(
+    val dbv: FloatArray,
+    val bins: Int,
+    val binHz: Double,
+    val peakHz: Double,
+    val peakDbv: Double,
+    /** The highest level each bin reached since max hold began, when it is on. */
+    val hold: FloatArray? = null,
+    /** Spectra averaged into [dbv] (1 = this frame only). */
+    val averaged: Int = 1,
+)
 
 /** Measurements computed on the phone from the full-resolution samples. */
 enum class Measurement(val label: String, val unit: String) {

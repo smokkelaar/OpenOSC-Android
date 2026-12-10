@@ -74,6 +74,10 @@ data class ProcessingOptions(
     /** Channel for the spectrum: 0 = off, 1, 2 or [MATH_CHANNEL]. */
     val fftChannel: Int = 0,
     val fftWindow: FftWindow = FftWindow.HANN,
+    /** Spectra averaged in power (1 = off): the noise floor settles and steady tones stand out. */
+    val fftAverage: Int = 1,
+    /** Keep the highest level of every bin: catches a tone that comes and goes. */
+    val fftMaxHold: Boolean = false,
     val measure: Boolean = true,
     val decoder: DecoderConfig? = null,
     /** Single-phase power from a voltage and a current channel, or null. */
@@ -123,6 +127,69 @@ class FrameProcessor {
     private val accKey = HashMap<Int, Triple<Int, Double, Double>>()
     private var accCount = 0
     private var ets: EtsAccumulator? = null
+
+    // Spectrum averaging (power) and max hold across frames; they start over when the bins change.
+    private var specPow: DoubleArray? = null
+    private var specHold: FloatArray? = null
+    private var specKey: Triple<Int, Double, Int>? = null
+    private var specCount = 0
+
+    /** Clears the spectrum average and max hold. */
+    fun resetSpectrum() {
+        specPow = null
+        specHold = null
+        specCount = 0
+    }
+
+    private fun smoothSpectrum(s: Spectrum, o: ProcessingOptions): Spectrum {
+        if (o.fftAverage <= 1 && !o.fftMaxHold) {
+            resetSpectrum()
+            return s
+        }
+        val key = Triple(s.bins, s.binHz, o.fftChannel)
+        if (key != specKey) {
+            specKey = key
+            resetSpectrum()
+        }
+        var out = s.dbv
+        if (o.fftAverage > 1) {
+            val first = specPow == null
+            val p = specPow ?: DoubleArray(s.bins)
+            specCount = minOf(specCount + 1, o.fftAverage)
+            val a = 1.0 / specCount
+            for (i in 0 until s.bins) {
+                val pw = Math.pow(10.0, s.dbv[i] / 10.0)
+                p[i] = if (first) pw else p[i] + a * (pw - p[i])
+            }
+            specPow = p
+            out = FloatArray(s.dbv.size) { i -> if (i < s.bins) (10 * Math.log10(p[i].coerceAtLeast(1e-30))).toFloat() else s.dbv[i] }
+        } else {
+            specPow = null
+            specCount = 1
+        }
+        val hold = if (o.fftMaxHold) {
+            val h = specHold?.takeIf { it.size == out.size } ?: out.copyOf()
+            for (i in h.indices) if (out[i] > h[i]) h[i] = out[i]
+            specHold = h
+            h.copyOf()
+        } else {
+            specHold = null
+            null
+        }
+        if (o.fftAverage <= 1) return Spectrum(out, s.bins, s.binHz, s.peakHz, s.peakDbv, hold, 1)
+        // The peak of the average, past the DC bins, refined between bins.
+        var peak = 2.coerceAtMost(s.bins - 1)
+        for (i in peak until s.bins) if (out[i] > out[peak]) peak = i
+        var f = peak * s.binHz
+        if (peak in 1 until s.bins - 1) {
+            val y0 = out[peak - 1].toDouble()
+            val y1 = out[peak].toDouble()
+            val y2 = out[peak + 1].toDouble()
+            val den = y0 - 2 * y1 + y2
+            if (den < 0) f += (0.5 * (y0 - y2) / den).coerceIn(-0.5, 0.5) * s.binHz
+        }
+        return Spectrum(out, s.bins, s.binHz, f, out[peak].toDouble(), hold, specCount.coerceAtLeast(1))
+    }
     private var etsSeq = Long.MIN_VALUE
 
     fun resetAveraging() {
@@ -193,7 +260,7 @@ class FrameProcessor {
         var harmonics: HarmonicReport? = null
         if (o.fftChannel != 0 && native) {
             traces[o.fftChannel]?.let { t ->
-                spectrum = Analysis.spectrum(t.samples(), t.dt, o.fftWindow)
+                spectrum = Analysis.spectrum(t.samples(), t.dt, o.fftWindow)?.let { smoothSpectrum(it, o) }
                 spectrum?.let { harmonics = Harmonics.analyze(it) }
             }
         }
