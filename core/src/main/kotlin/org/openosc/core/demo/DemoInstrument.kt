@@ -490,16 +490,18 @@ class DemoInstrument(
             }
         }
         if (glitchFrames > 0) {
-            // A short dropout on CH1 somewhere in the right half of the screen.
+            // A short spike on CH1 somewhere in the right half of the screen, well above the signal.
             glitchFrames--
-            val at = n / 2 + random.nextInt(n / 3)
+            val at = n / 2 + random.nextInt(n / 4)
             val len = (n / 400).coerceAtLeast(3)
-            for (i in at until minOf(n, at + len)) out[0][i] = (out[0][i] * 0.15f)
+            val top = out[0].max()
+            val bottom = out[0].min()
+            for (i in at until minOf(n, at + len)) out[0][i] = top + 0.7f * (top - bottom)
         }
         return out
     }
 
-    /** DEMO:GLITCH n: the next n frames carry a dropout on CH1 (for the odd-frame hunter). */
+    /** DEMO:GLITCH n: the next n frames carry a spike on CH1 (for the odd-frame hunter). */
     private var glitchFrames = 0
 
     private fun currentRecord(): Array<FloatArray> {
