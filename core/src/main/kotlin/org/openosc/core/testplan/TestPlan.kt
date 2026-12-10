@@ -194,6 +194,9 @@ class TestRun(val plan: TestPlan, private val clock: () -> Long = System::curren
     }
 
     val current: TestStep? get() = plan.steps.getOrNull(index)
+
+    /** The step waits for the probes to leave the previous test point before it reads. */
+    val waitingForMove: Boolean get() = !detector.isArmed
     val done: Boolean get() = index >= plan.steps.size
     fun results(): List<StepResult?> = results.toList()
     val passed: Int get() = results.count { it?.pass == true }

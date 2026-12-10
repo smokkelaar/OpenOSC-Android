@@ -119,6 +119,7 @@ fun TestProcedureCard(vm: AppViewModel) {
                         val value = if (r.overload) "OL" else Units.format(r.value, r.function?.unit ?: "", 5)
                         value to when {
                             wrongFunction -> "Switching the meter to ${step.function?.label}…"
+                            run.waitingForMove -> "Move the probes to this test point"
                             r.overload || r.value == null -> "Put the probes on the test point"
                             else -> "Hold still: locks in when steady"
                         }
@@ -126,7 +127,11 @@ fun TestProcedureCard(vm: AppViewModel) {
                     StepKind.SCOPE -> {
                         val m = step.measurement
                         val value = if (m != null) processed?.measurements?.get(step.channel)?.get(m) else null
-                        Units.format(value, step.unit, 5) to (if (value == null) "Waiting for a measurable signal on CH${step.channel}" else "Locks in when steady")
+                        Units.format(value, step.unit, 5) to when {
+                            value == null -> "Waiting for a measurable signal on CH${step.channel}"
+                            run.waitingForMove -> "Move the probe to this test point"
+                            else -> "Locks in when steady"
+                        }
                     }
                     StepKind.CHECK -> null
                 }

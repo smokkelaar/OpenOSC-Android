@@ -71,6 +71,9 @@ class StableDetector(
         armed = true
     }
 
+    /** False while it waits for the reading to move away from the last capture. */
+    val isArmed: Boolean get() = armed
+
     /** Treats [v] as just captured: the next capture waits until the reading moves away from it. */
     fun holdAt(v: Double) {
         recent.clear()
