@@ -112,6 +112,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:RAILS OFF")
                 e.command("DEMO:MAINS OFF")
                 e.command("DEMO:MOTOR OFF")
+                e.command("DEMO:COIL OFF")
             }
         }
     }
@@ -174,6 +175,13 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                         }
                     }
                 }
+                CheckKind.COIL -> {
+                    val t = p?.traces?.get(1)
+                    remember(p, nominalText) {
+                        val (shunt, supply) = org.openosc.core.analysis.CoilSaturation.parse(nominalText)
+                        org.openosc.core.analysis.CoilSaturation.check(t?.samples(), t?.dt ?: 0.0, shunt, supply)
+                    }
+                }
                 CheckKind.MOTOR -> {
                     val a = p?.traces?.get(1)
                     val b = p?.traces?.get(2)
@@ -232,6 +240,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:RAILS OFF")
                 e.command("DEMO:MAINS OFF")
                 e.command("DEMO:MOTOR OFF")
+                e.command("DEMO:COIL OFF")
             }
             demoRc = false
             demoCar = null
@@ -249,7 +258,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             return@Panel
         }
         Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
-        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP || k == CheckKind.MAINS || k == CheckKind.MOTOR) {
+        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP || k == CheckKind.MAINS || k == CheckKind.MOTOR || k == CheckKind.COIL) {
             OutlinedTextField(
                 value = nominalText,
                 onValueChange = { nominalText = it },
@@ -265,6 +274,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                             CheckKind.POWERUP -> "Rail voltages (optional), e.g. 3.3/1.8"
                             CheckKind.MAINS -> "Transformer ratio, mains over secondary, e.g. 230/12"
                             CheckKind.MOTOR -> "Magnet poles, e.g. 14 (12N14P)"
+                            CheckKind.COIL -> "Shunt and supply, e.g. 0.1/12"
                             CheckKind.LIGHT -> "Dark level in volts (optional), if the covered sensor does not read 0 V"
                             else -> "Resistor (optional), e.g. 10k: gives C = τ/R"
                         },
@@ -304,6 +314,29 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             ChoiceRow("Demo bus (100 kHz, 200 pF)", names.keys.toList(), demoSignal ?: "", { names[it] ?: it }, Palette.ok) { m ->
                 demoSignal = m
                 e.command("DEMO:I2C $m")
+            }
+        }
+        if (k == CheckKind.COIL) {
+            val gen by vm.generator.collectAsState()
+            ActionButton("Generator: 1 kHz pulses, 3 % duty") {
+                gen?.let { g ->
+                    g.setShape(org.openosc.core.gen.GenShape.SQUARE)
+                    g.setFrequency(1000.0)
+                    g.setDuty(3.0)
+                    g.setOutput(true)
+                }
+            }
+            Text(
+                "30 µs pulses. Start with the supply low and a short pulse; raise them until the ramp bends. " +
+                    "The MOSFET, the shunt and the supply must take the peak current.",
+                color = Palette.textDim, fontSize = 12.sp,
+            )
+            if (demo) {
+                val names = mapOf("GOOD" to "Coil that holds", "SAT" to "Coil that saturates")
+                ChoiceRow("Demo 100 µH coil on 12 V, 0.1 Ω shunt", names.keys.toList(), demoSignal ?: "", { names[it] ?: it }, Palette.ok) { m ->
+                    demoSignal = m
+                    e.command("DEMO:COIL $m")
+                }
             }
         }
         if (demo && k == CheckKind.MOTOR) {

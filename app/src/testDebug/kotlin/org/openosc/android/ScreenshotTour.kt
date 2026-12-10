@@ -253,6 +253,15 @@ class ScreenshotTour {
         waitFor(15000, "the motor verdict") { compose.onAllNodesWithText("phase A is weakest", substring = true).fetchSemanticsNodes().isNotEmpty() }
         settle(1500)
         shot("10i-scope-motor")
+        // Pulse test of a coil that saturates.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Coil saturation (pulse test)").performScrollTo().performClick()
+        compose.onNodeWithText("Coil that saturates").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("0.1/12")
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the coil verdict") { compose.onAllNodesWithText("L halved at").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10j-scope-coil")
         compose.onNodeWithText("Close").performClick()
         // Search: one capture with a glitch on the 1 kHz sine; pulses above 1.5 V find it.
         val en = vm.engine.value!!

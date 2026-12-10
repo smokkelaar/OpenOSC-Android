@@ -75,6 +75,10 @@ enum class CheckKind(val title: String, val hint: String, val car: Boolean = fal
         "Cable length (TDR)",
         "The generator's square through a 50 Ω resistor into the cable; CH1 on the cable's input. The echo from the far end gives its length and whether it is open or shorted; the length is averaged over frames, and ETS (Display) gives finer steps.",
     ),
+    COIL(
+        "Coil saturation (pulse test)",
+        "A logic-level MOSFET switches the coil across a supply; a 0.1 Ω shunt from its source to ground, CH1 across the shunt, the generator's pulses on the gate (with a freewheeling diode and a fuse on the supply). Enter the shunt and the supply, e.g. 0.1/12.",
+    ),
     MOTOR(
         "Brushless motor (back-EMF)",
         "Motor off its controller. CH1 on phase A, CH2 on phase B, both grounds on phase C; spin it by hand or with a drill. Enter the magnet poles (14 for a 12N14P outrunner) for the rpm and KV. Shows whether the three windings are balanced.",
@@ -139,6 +143,11 @@ object Checks {
         CheckKind.CRANKING -> CheckSetup(
             ac = false, voltsPerDiv = 2.0, secondsPerDiv = 0.2, triggerLevel = 11.0, triggerRising = false,
             single = true, triggerPositionPercent = 10.0, offset = -8.0,
+        )
+        // 0–1.4 V across the shunt (14 A on 0.1 Ω), one 30 µs pulse in the first half of the screen.
+        CheckKind.COIL -> CheckSetup(
+            ac = false, voltsPerDiv = 0.2, secondsPerDiv = 5e-6, triggerLevel = 0.05,
+            triggerPositionPercent = 10.0, normal = true,
         )
         // 100 ms on screen: a few cycles of a hand spin, dozens from a drill; ±4 V.
         CheckKind.MOTOR -> CheckSetup(ac = false, voltsPerDiv = 1.0, secondsPerDiv = 10e-3, triggerLevel = 0.0, offset = 0.0, both = true)
