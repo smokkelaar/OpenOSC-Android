@@ -538,6 +538,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val safe = safeConnect.value && transport !is DemoInstrument
                 safeLink = safe
+                demoLink = transport is DemoInstrument
                 if (safe) {
                     engine.pointsCap = minOf(engine.pointsCap, 1000)
                     engine.deepFetchBudget = minOf(engine.deepFetchBudget, 16_384)
@@ -723,7 +724,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun logReport(): String = buildString {
         append("OpenOSC Android ${org.openosc.android.BuildConfig.VERSION_NAME}\n")
         append("Phone: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})\n")
-        append("Safe connection: ${if (safeConnect.value) "on" else "off"}\n")
+        append("Safe connection: ${if (safeConnect.value) "on" else "off"}, multimeter next to the scope: ${if (meterParallel.value) "allowed" else "off"}\n")
         engine.value?.info?.value?.let { append("Instrument: $it\n") }
         append("\n")
         _log.value.forEach { append(it).append('\n') }
@@ -740,6 +741,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         safeConnect.value = on
         prefs.edit().putBoolean("safeConnect", on).apply()
     }
+
+    /**
+     * Multimeter next to the scope (the firmware's parallel mode, SYST:PAR ON). Off by default:
+     * turning the DMM on while the scope runs restarted a ZT703S powered from a phone.
+     */
+    val meterParallel = MutableStateFlow(prefs.getBoolean("meterParallel", false))
+
+    fun setMeterParallel(on: Boolean) {
+        meterParallel.value = on
+        prefs.edit().putBoolean("meterParallel", on).apply()
+        appendLog(if (on) ". multimeter next to the scope allowed (SYST:PAR ON)" else ". multimeter next to the scope off")
+        if (!on) _meter.value?.stop()
+    }
+
+    /** The present link is the demo instrument. */
+    @Volatile
+    private var demoLink = false
 
     /** The present link was opened as a safe connection. */
     @Volatile
@@ -979,8 +997,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun meterNeeded(screenVisible: Boolean) {
         val m = _meter.value ?: return
         val floating = pip.value && pipContent.value == PipContent.METER
-        // Safe connection: no parallel mode (SYST:PAR ON starts the DMM next to the scope).
-        if (safeLink) {
+        // SYST:PAR ON powers the DMM up next to the running scope. On a ZT703S fed by a phone
+        // this restarted the meter, so it needs an explicit yes (and never in safe connection).
+        if (safeLink || (!meterParallel.value && !demoLink)) {
             m.stop()
             return
         }
