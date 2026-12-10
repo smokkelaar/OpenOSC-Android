@@ -274,6 +274,10 @@ class ScreenshotTour {
         compose.onNodeWithText("Close").performClick()
         // Search: one capture with a glitch on the 1 kHz sine; pulses above 1.5 V find it.
         val en = vm.engine.value!!
+        // The checks leave CH1 at their own scale: back to the 1 V sine at 1 V/div, centred.
+        en.setCoupling(1, false)
+        en.setChannelScale(1, 1.0)
+        en.setChannelOffset(1, 0.0)
         en.setTimeScale(1e-3)
         en.setTriggerMode("EDGE")
         en.setTriggerSource(1)
