@@ -208,6 +208,29 @@ class ScreenshotTour {
         settle(2000)
         shot("10d-scope-injector")
         compose.onNodeWithText("Close").performClick()
+        // Search: one capture with a glitch on the 1 kHz sine; pulses above 1.5 V find it.
+        val en = vm.engine.value!!
+        en.setTimeScale(1e-3)
+        en.setTriggerMode("EDGE")
+        en.setTriggerSource(1)
+        en.setTriggerSlope(true)
+        en.setTriggerLevel(0.0)
+        en.setTriggerPosition(50.0)
+        settle(600)
+        // Enough glitch frames that the one the single capture keeps has one too.
+        en.command("DEMO:GLITCH 30")
+        en.single()
+        waitFor(10000, "the single capture") { en.status.value?.stopped == true }
+        settle(1500)
+        compose.onNodeWithText("Search").performScrollTo().performClick()
+        compose.onNodeWithText("Positive pulses").performScrollTo().performClick()
+        compose.onAllNodes(hasSetTextAction()).onLast().performScrollTo().performTextInput("1.5")
+        waitFor(8000, "a match") { compose.onAllNodesWithText("1 found", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("▶").performScrollTo().performClick()
+        settle(1500)
+        shot("10e-scope-search")
+        compose.onNodeWithText("Close").performClick()
+        en.run()
     }
 
     @Test
