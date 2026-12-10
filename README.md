@@ -57,6 +57,9 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   battery's dip, the cranking time and speed, and the relative compression of the cylinders
   (each compression stroke leaves a dip in the battery voltage; a weak cylinder a shallower
   one, found by its position when the cylinder count is entered).
+- Speed sensors: rpm from a Hall, optical or inductive pickup; a crankshaft trigger wheel
+  (60−2, 36−1, …) is recognised from its gap, so no tooth count is needed, and an uneven
+  tooth spacing (a damaged tooth, a loose sensor) is flagged.
 
 **Multimeter**
 - Big reading, every function, auto range, REL, HOLD, min/max/mean/σ and a trend chart.

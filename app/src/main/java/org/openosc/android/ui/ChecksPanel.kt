@@ -112,6 +112,10 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                     val t = p?.traces?.get(1)
                     remember(p, nominal) { Checks.stepResult(t?.let { Checks.stepFit(it.samples(), it.dt) }, nominal) }
                 }
+                CheckKind.SPEED -> {
+                    val t = p?.traces?.get(1)
+                    remember(p, nominal) { org.openosc.core.analysis.SpeedCheck.check(t?.samples(), t?.dt ?: 0.0, nominal?.toInt()) }
+                }
                 CheckKind.CHARGING -> {
                     val t = p?.traces?.get(1)
                     remember(p) { org.openosc.core.analysis.CarChecks.charging(t?.samples(), t?.dt ?: 0.0) }
@@ -157,7 +161,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             return@Panel
         }
         Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
-        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING) {
+        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED) {
             OutlinedTextField(
                 value = nominalText,
                 onValueChange = { nominalText = it },
@@ -167,6 +171,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                             CheckKind.RIPPLE -> "Nominal DC voltage, e.g. 12"
                             CheckKind.OSCILLATOR -> "Nominal frequency, e.g. 16M or 32.768k"
                             CheckKind.CRANKING -> "Cylinders (optional), e.g. 4"
+                            CheckKind.SPEED -> "Pulses per revolution (not needed for a 60−2 wheel)"
                             else -> "Resistor (optional), e.g. 10k: gives C = τ/R"
                         },
                     )
@@ -175,9 +180,16 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (demo && (k == CheckKind.CHARGING || k == CheckKind.CRANKING)) {
-            val options = if (k == CheckKind.CHARGING) listOf("REST", "RUN", "DIODE") else listOf("CRANK")
-            val names = mapOf("REST" to "Engine off", "RUN" to "Running", "DIODE" to "Bad diode", "CRANK" to "A start, one weak cylinder")
+        if (demo && (k == CheckKind.CHARGING || k == CheckKind.CRANKING || k == CheckKind.SPEED)) {
+            val options = when (k) {
+                CheckKind.CHARGING -> listOf("REST", "RUN", "DIODE")
+                CheckKind.CRANKING -> listOf("CRANK")
+                else -> listOf("WHEEL")
+            }
+            val names = mapOf(
+                "REST" to "Engine off", "RUN" to "Running", "DIODE" to "Bad diode", "CRANK" to "A start, one weak cylinder",
+                "WHEEL" to "Crankshaft sensor at idle",
+            )
             ChoiceRow("Demo car", options, demoCar ?: "", { names[it] ?: it }, Palette.ok) { m ->
                 demoCar = m
                 e.command("DEMO:CAR $m")

@@ -42,6 +42,10 @@ enum class CheckKind(val title: String, val hint: String) {
         "Car start and compression",
         "CH1 on the battery, then crank the engine: the capture starts on the dip. Shows the battery's dip, cranking speed and how even the cylinders compress. Enter the cylinder count to find a weak one.",
     ),
+    SPEED(
+        "Speed sensor (rpm)",
+        "CH1 on a Hall, optical or inductive pickup (a crankshaft sensor, an ABS wheel, a fan's tach wire). A trigger wheel like 60−2 is recognised by itself; otherwise enter the pulses per revolution.",
+    ),
     STEP(
         "RC step response",
         "CH1 on the capacitor of an RC (or a circuit's output) while a square wave drives it, such as the generator's. Enter R to get C (or L for an RL).",
@@ -77,6 +81,8 @@ object Checks {
         }
         CheckKind.LOGIC -> CheckSetup(ac = false, voltsPerDiv = ceil125(family.supply / 4), secondsPerDiv = 10e-6, triggerLevel = family.supply / 2)
         CheckKind.STEP -> CheckSetup(ac = false, voltsPerDiv = 1.0, secondsPerDiv = 1e-3, triggerLevel = 1.0, auto = true)
+        // A few revolutions of a wheel at idle on screen.
+        CheckKind.SPEED -> CheckSetup(ac = true, voltsPerDiv = 2.0, secondsPerDiv = 20e-3, triggerLevel = 0.0)
         // 0–16 V on screen: 2 V/div with the trace four divisions down.
         CheckKind.CHARGING -> CheckSetup(ac = false, voltsPerDiv = 2.0, secondsPerDiv = 2e-3, triggerLevel = 13.0, offset = -8.0)
         CheckKind.CRANKING -> CheckSetup(

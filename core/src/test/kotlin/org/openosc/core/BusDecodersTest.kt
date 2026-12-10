@@ -158,7 +158,7 @@ class DemoBusTest {
 
     @Test
     fun theDemoCanBusDecodes() {
-        val (items, rate) = capture("CAN", true, 3.0, 50e-6)
+        val (items, rate) = capture("CAN", true, 3.0, 20e-6)
         val s = items.joinToString(" ") { it.label() }
         assertEquals(500e3, rate, s)
         assertTrue(s.contains("ID 7E8 DLC 5 04 41 0C 1A F8 CRC"), s)

@@ -159,6 +159,7 @@ class DemoInstrument(
         val noise = 0.02 * random.nextGaussian()
         return noise + when (car) {
             "REST" -> 12.45
+            "WHEEL" -> org.openosc.core.analysis.SpeedCheck.wheelSignal(t, 850.0, 60, 2, 3.0)
             // 0.27 is the healthy bridge's ripple in these units: scale it to 0.15 V.
             "RUN" -> 14.2 + (bridge(210.0, false) - 1.654) * 0.15 / 0.27
             "DIODE" -> 13.9 + (bridge(210.0, true) - 1.378) * 0.15 / 0.27
@@ -837,7 +838,7 @@ class DemoInstrument(
             }
             "SOUR:ARB:POIN" -> reply(arbCodes.size.toString())
             "DEMO:SIG2" -> if (query) reply(sig2) else setBus(arg.trim().uppercase())
-            "DEMO:CAR" -> if (query) reply(car) else car = arg.trim().uppercase().takeIf { it in listOf("REST", "RUN", "DIODE", "CRANK") } ?: "OFF"
+            "DEMO:CAR" -> if (query) reply(car) else car = arg.trim().uppercase().takeIf { it in listOf("REST", "RUN", "DIODE", "CRANK", "WHEEL") } ?: "OFF"
             "DEMO:GLITCH" -> if (query) reply(glitchFrames.toString()) else glitchFrames = arg.trim().toIntOrNull()?.coerceIn(0, 100) ?: 1
             "DEMO:PART" -> if (query) reply(demoPart ?: "OFF") else {
                 val parts = arg.split(',').map { it.trim().uppercase() }

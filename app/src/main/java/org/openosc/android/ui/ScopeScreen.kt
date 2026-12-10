@@ -686,7 +686,7 @@ private fun DecodePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Uni
                 }
                 Text(
                     "Classic CAN, 11- and 29-bit identifiers, with the CRC and ACK checked. Probe CAN-H against ground, or CAN-H on CH1 and " +
-                        "CAN-L on CH2 for the differential signal. Use a time base that fits a whole frame (about 50 µs/div at 500 kbit/s) and " +
+                        "CAN-L on CH2 for the differential signal. Use a time base that fits a whole frame (20–50 µs/div at 500 kbit/s) and " +
                         "enough points for 4 or more samples per bit.",
                     color = Palette.textDim, fontSize = 12.sp,
                 )
@@ -731,7 +731,7 @@ private fun DecodePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Uni
                 e.setTimeScale(
                     when (k) {
                         "UART" -> 200e-6
-                        "CAN" -> 50e-6
+                        "CAN" -> 20e-6
                         else -> 500e-6
                     },
                 )
