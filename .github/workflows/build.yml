@@ -48,7 +48,10 @@ jobs:
           ctest --test-dir dsp/build-host --output-on-failure
 
       - name: Firmware emulator (the OpenOSC firmware's SCPI engine on the host)
-        run: echo "OPENOSC_EMULATOR=$(tools/firmware-emulator/build.sh build/firmware-emulator)" >> "$GITHUB_ENV"
+        run: |
+          echo "OPENOSC_EMULATOR=$(tools/firmware-emulator/build.sh build/firmware-emulator)" >> "$GITHUB_ENV"
+          # The same firmware built for the ZT706S (generator module in volts, 66000-count DMM).
+          echo "OPENOSC_EMULATOR_706=$(OPENOSC_BOARD=706 OPENOSC_FIRMWARE="$PWD/build/firmware-emulator/firmware" tools/firmware-emulator/build.sh build/firmware-emulator-706)" >> "$GITHUB_ENV"
 
       - name: Core tests (protocol, scope engine, demo instrument, JNI, firmware emulator)
         run: ./gradlew -p core test --no-daemon

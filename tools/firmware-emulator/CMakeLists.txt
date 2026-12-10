@@ -26,7 +26,7 @@ set(FIRMWARE_SOURCES
   src/data/decimal.cpp src/data/units.cpp src/decode/settings.cpp
   src/measurement/dmm/function.cpp src/measurement/dmm/ranges.cpp src/measurement/dmm/thermocouple.cpp
   src/measurement/dmm/decoder.cpp src/measurement/dmm/packet.cpp
-  src/generator/waveform.cpp src/ui/scope/screen_readouts.cpp
+  src/generator/waveform.cpp src/generator/module_wave.cpp src/generator/frame_codec.cpp src/ui/scope/screen_readouts.cpp
   src/acquisition/signal_band.cpp src/acquisition/measurements.cpp src/acquisition/frame.cpp
   src/acquisition/record_readouts.cpp src/acquisition/trigger_settings.cpp src/acquisition/analysis.cpp
   src/acquisition/record_moments.cpp src/acquisition/tone_estimate.cpp
@@ -37,11 +37,14 @@ set(FIRMWARE_SOURCES
   src/settings/meter_appearance.cpp src/settings/color_value.cpp src/settings/scope_appearance.cpp
   src/settings/scope_appearance_json.cpp src/i18n/catalog.cpp src/i18n/text.cpp src/i18n/utf8.cpp
   # DISP:DATA?: the firmware's BMP header.
-  src/screenshot/bmp.cpp)
+  src/screenshot/bmp.cpp
+  # Analyze > Bode: the sweep, its analysis and mailbox, the menu rows' server and their formats.
+  src/acquisition/bode.cpp src/acquisition/bode_analysis.cpp src/acquisition/mailbox.cpp
+  src/application/menu_rows.cpp src/ui/editors/property_list.cpp src/ui/scope/format.cpp)
 list(TRANSFORM FIRMWARE_SOURCES PREPEND "${OPENOSC_FIRMWARE}/" REGEX "^src/")
 list(REMOVE_DUPLICATES FIRMWARE_SOURCES)
 
-add_executable(openosc-emulator main.cpp sim_backend.cpp ${FIRMWARE_SOURCES})
+add_executable(openosc-emulator main.cpp sim_backend.cpp sim_bode.cpp ${FIRMWARE_SOURCES})
 target_include_directories(openosc-emulator PRIVATE "${OPENOSC_FIRMWARE}/include" "${OPENOSC_FIRMWARE}/vendor/arduinojson/src")
 target_compile_definitions(openosc-emulator PRIVATE OPENOSC_BOARD=${OPENOSC_BOARD} OPENOSC_VERSION="${FIRMWARE_VERSION}-emu")
 find_package(Threads REQUIRED)

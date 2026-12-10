@@ -12,20 +12,31 @@
 #include "openosc/measurement/dmm/function.hpp"
 #include "openosc/measurement/dmm/ranges.hpp"
 #include "openosc/settings/preferences.hpp"
+#include <complex>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
+
+namespace openosc { struct MenuRequest; }
 
 namespace emu {
 using namespace openosc;
 
 // One analog input: what is wired to a probe tip. Volts at the tip, seconds of emulator time.
+// Generator: the generator's output, straight or through a device under test (a Bode sweep's DUT):
+// a first-order low or high pass, a second-order low pass, band pass or notch at `corner` Hz with
+// `q`, times `gain`. Exact for a sine; other shapes go through at their fundamental's gain and delay.
 struct Signal {
     enum class Shape : uint8_t { Off, Dc, Sine, Square, Triangle, Sawtooth, Pulse, Generator };
+    enum class Filter : uint8_t { None, LowPass, HighPass, LowPass2, BandPass, Notch };
     Shape shape = Shape::Sine;
     double hertz = 1000, amplitude = 1, offset = 0, duty = 0.5, noise = 0.004;
+    Filter filter = Filter::None;
+    double corner = 1000, q = 0.707, gain = 1;
+    std::complex<double> response(double hz) const; // The DUT's H(f) (None: 1).
     bool periodic() const { return shape != Shape::Off && shape != Shape::Dc && hertz > 0; }
     double period() const { return periodic() ? 1.0 / hertz : 0; }
     // The noise-free value; `generator` is the generator output's own value at t.
@@ -53,6 +64,7 @@ struct Options {
 class SimBackend final : public scpi::Backend {
 public:
     explicit SimBackend(const Options &options);
+    ~SimBackend() override;
     void tick(uint32_t nowMs);                 // Advance captures, the DMM and pending operations.
     uint32_t nowMs() const { return nowMs_; }
     // The USB profile the host enumerates: the DMM's while it is the measurement (or latched by parallel).
@@ -73,7 +85,7 @@ public:
     bool run(bool single) override;
     bool autoScale() override;
     bool forceTrigger() override;
-    uint32_t frameSequence() const override { return scopeServed() ? publishedSequence_ : 0; }
+    uint32_t frameSequence() const override { return scopeServed() && !bodeOwns() ? publishedSequence_ : 0; }
     void stop() override;
     bool held() const override { return held_; }
     bool waiting() const override;
@@ -126,6 +138,13 @@ public:
     uint32_t screenCapture() override;
     size_t screenRead(uint32_t ticket, uint32_t at, uint8_t *out, size_t size) override;
     void screenEnd(uint32_t ticket) override { if (ticket == screenTicket_) screenTicket_ = 0; }
+    // Analyze > Bode (sim_bode.cpp): the firmware's own scope::BodeSweep over the emulated generator
+    // and capture, its setup rows (BODE:CONT) and actions (BODE:ACT) as the instrument serves them.
+    int16_t menuRead(scpi::Menu menu, const char *name, scpi::MenuRow &row) override;
+    int16_t menuOption(scpi::Menu menu, const char *name, unsigned index, char *text, size_t size, unsigned &total) override;
+    int16_t menuWrite(scpi::Menu menu, const char *name, const int32_t *value, bool &capture) override;
+    int16_t menuAction(scpi::Menu menu, const char *name, bool &capture) override;
+    scpi::BodeReading bodeReading() const override;
 
 private:
     struct Record {
@@ -146,8 +165,15 @@ private:
     bool findTrigger(double from, double &crossing) const;
     void fill(Record &record, double startSeconds, uint32_t samples, uint32_t first = 0);
     double generatorVolts(double t) const;
+    double generatorHz() const;           // What the output plays (the DAC's plan), else the setting.
+    void generatorChanged();              // The output's mean (AC coupling, a DUT's DC gain) again.
+    double source(unsigned channel, double t) const; // The tip's noise-free volts.
     double analog(unsigned channel, double t);
-    void publish(Record &record);
+    void publish(Record &record, double startSeconds); // A record's timestamp is its first point's.
+    // The paths that change the capture or the generator, without the host's checks (a sweep's own).
+    bool applyScope(const ScopeRequest &request);
+    bool applyGenerator(const generator::Settings &settings);
+    bool applyOutput(bool enabled);
 
     void meterTick(uint32_t nowMs);
     void buildPacket(double si, bool overload, bool blank);
@@ -201,6 +227,24 @@ private:
     // Generator
     generator::Snapshot generator_;
     uint32_t generatorSettleMs_ = 0;
+    double generatorMean_ = 0;
+
+    // Bode (sim_bode.cpp): the session, built at the panel's first opening.
+    struct BodeState;
+    class BodeInstrument;
+    class BodeRows;
+    std::unique_ptr<BodeState> bode_;
+    BodeState &bode();
+    bool bodeOwns() const;                // A sweep runs or its originals are not back: the host's paths refuse.
+    bool bodeRunning() const;
+    void bodeTick();
+    bool bodeRestore();
+    void bodeClose();
+    void bodeForget();                    // A power cycle: the session is RAM (the setup is prefs_.bode).
+    int16_t bodeSetup(const char *name, const MenuRequest &request);
+    bool bodeOpen();
+    bool bodeStart();
+    bool bodeSaveCsv();
 
     // Settings, files and the screen
     Preferences prefs_{};

@@ -1,32 +1,21 @@
 package org.openosc.core
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import org.junit.After
-import org.junit.Assume.assumeTrue
-import org.junit.Before
 import org.openosc.core.dmm.MeterControl
 import org.openosc.core.dmm.MeterFunction
 import org.openosc.core.model.FrameKind
 import org.openosc.core.scope.EngineState
 import org.openosc.core.scope.ScopeEngine
 import org.openosc.core.scpi.ScpiSession
-import org.openosc.core.scpi.SocketTransport
 import java.io.File
-import java.net.ServerSocket
-import java.net.Socket
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 /**
  * The app's core against the OpenOSC firmware's own SCPI engine (tools/firmware-emulator): the
@@ -34,74 +23,7 @@ import kotlin.test.fail
  * firmware's, only the analog world is simulated. Runs when OPENOSC_EMULATOR names the binary
  * (CI builds it from the pinned firmware); skipped otherwise.
  */
-class FirmwareEmulatorTest {
-    private var process: Process? = null
-    private var port = 0
-    private var controlPort = 0
-    private lateinit var storage: File // The meter's /openosc for MMEM (empty at the start of each test).
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val output = StringBuffer()
-
-    @Before
-    fun startEmulator() {
-        val path = System.getProperty("openosc.emulator") ?: System.getenv("OPENOSC_EMULATOR")
-        assumeTrue("OPENOSC_EMULATOR not set: firmware emulator tests skipped", path != null && File(path).canExecute())
-        port = freePort()
-        controlPort = freePort()
-        storage = java.nio.file.Files.createTempDirectory("openosc-card").toFile()
-        val p = ProcessBuilder(
-            path, "--bind", "127.0.0.1", "--port", "$port", "--control-port", "$controlPort", "--reenumerate-ms", "1500",
-            "--storage", storage.path,
-        )
-            .redirectErrorStream(true).start()
-        process = p
-        Thread { p.inputStream.bufferedReader().forEachLine { output.append(it).append('\n') } }.apply { isDaemon = true }.start()
-        val deadline = System.currentTimeMillis() + 5000
-        while (System.currentTimeMillis() < deadline) {
-            try {
-                Socket("127.0.0.1", controlPort).use { it.getInputStream().bufferedReader().readLine() }
-                return
-            } catch (_: Exception) {
-                Thread.sleep(50)
-            }
-        }
-        fail("the emulator did not start: $output")
-    }
-
-    @After
-    fun stopEmulator() {
-        scope.cancel()
-        process?.destroy()
-        process?.waitFor()
-        if (::storage.isInitialized) storage.deleteRecursively()
-    }
-
-    private fun freePort(): Int = ServerSocket(0).use { it.localPort }
-
-    /** One line to the emulator's control port, its answer back. */
-    private fun control(line: String): String = Socket("127.0.0.1", controlPort).use { s ->
-        val reader = s.getInputStream().bufferedReader()
-        reader.readLine() // greeting
-        s.getOutputStream().write("$line\n".toByteArray())
-        reader.readLine()
-    }
-
-    private suspend fun session() = ScpiSession(SocketTransport.connect("127.0.0.1", port))
-
-    private suspend fun sessionWhenBack(timeoutMs: Long = 6000): ScpiSession {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (true) {
-            try {
-                val s = session()
-                if (s.query("*IDN?", 1000) != null) return s
-                s.close()
-            } catch (_: Exception) {
-            }
-            if (System.currentTimeMillis() > deadline) fail("the emulator did not come back: $output")
-            delay(100)
-        }
-    }
-
+class FirmwareEmulatorTest : EmulatorHarness("OPENOSC_EMULATOR", "openosc.emulator") {
     @Test
     fun answersAsTheFirmware() = runBlocking {
         val s = session()
@@ -115,20 +37,6 @@ class FirmwareEmulatorTest {
         s.command("TRIG:EDGE:LEV 30")
         assertEquals(listOf("-222,\"Data out of range\""), s.readErrors())
         s.close()
-    }
-
-    private val traffic = java.util.Collections.synchronizedList(ArrayList<String>())
-
-    /** A session whose exchanges are kept, to show what led up to a failure. */
-    private suspend fun tracedSession(): ScpiSession = session().also { s ->
-        s.traceTraffic = true
-        scope.launch { s.log.collect { traffic.add(it); if (traffic.size > 400) traffic.removeAt(0) } }
-    }
-
-    private suspend fun <T> expect(what: String, timeoutMs: Long, block: suspend () -> T): T = try {
-        withTimeout(timeoutMs) { block() }
-    } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-        fail("$what not within $timeoutMs ms. Last traffic:\n" + traffic.takeLast(60).joinToString("\n") + "\nEmulator:\n" + output.takeLast(3000))
     }
 
     @Test
@@ -243,12 +151,6 @@ class FirmwareEmulatorTest {
         scopeAgain.close()
     }
 
-    /** Collects the instrument errors the session's checked commands meet. */
-    private fun errorsOf(s: ScpiSession): MutableList<String> {
-        val out = java.util.Collections.synchronizedList(ArrayList<String>())
-        scope.launch { s.errors.collect { out += it } }
-        return out
-    }
 
     /**
      * Every scope control the app has, as the app sends it, is taken by the firmware's engine:
@@ -429,5 +331,143 @@ class FirmwareEmulatorTest {
         expect("type J on the meter", 5000) { while (s.query("SYST:DMM:TEMP:TYPE?") != "J") delay(100) }
         assertTrue(meter.error.value?.startsWith("Thermocouple") != true, "${meter.error.value}")
         meter.stop()
+    }
+    /**
+     * Analyze > Bode as the app drives it, with the scope streaming on the same link: the firmware's own
+     * sweep measures an RC low pass (1 kHz) in the emulator, and the phone's analysis finds its corner.
+     */
+    @Test
+    fun bodeSweepOfAnRcLowPass() = runBlocking {
+        control("CH1 GEN")
+        control("CH2 GEN LP 1000")
+        val s = tracedSession()
+        val engine = ScopeEngine(s, scope)
+        engine.start()
+        expect("a frame", 5000) { engine.frame.first { it != null } }
+        val bode = org.openosc.core.bode.BodeControl(s, scope)
+        bode.start(200)
+        bode.action("OPEN")
+        val rows = expect("the setup rows", 8000) { bode.setup.first { r -> r.any { it.key == "DENSITY" } } }
+        assertEquals(listOf("START", "STOP", "DENSITY", "SETTLE", "AVERAGES", "DRIVE"), rows.map { it.key })
+        assertEquals("100Hz", rows.first { it.key == "START" }.let { it.options[it.index] })
+        assertEquals("100kHz", rows.first { it.key == "STOP" }.let { it.options[it.index] })
+        bode.setRow("DENSITY", 0) // 5 a decade: 16 points.
+        expect("5 points a decade", 5000) { while (s.query("BODE:CONT? DENSITY") != "0,\"5\"") delay(50) }
+        bode.action("RUN")
+        expect("the sweep to start", 5000) { bode.status.first { it?.running == true } }
+        val done = expect("the sweep to finish", 60000) { bode.status.first { it != null && !it.running && it.measured > 0 } }!!
+        assertEquals("DONE", done.state, "${bode.message.value}")
+        assertEquals(16, done.points)
+        assertTrue(bode.setup.value.isNotEmpty(), "the setup stays on show after the sweep")
+        val data = expect("all points", 5000) { bode.data.first { it != null && it.points.size == 16 } }!!
+        assertTrue(data.points.all { it.gainDb != null && it.phaseDeg != null }, "flags ${data.points.map { it.flags }}")
+        val at1k = data.points.first { kotlin.math.abs(it.freq - 1000) < 1 }
+        assertEquals(-3.01, at1k.gainDb!!, 0.2)
+        assertEquals(-45.0, at1k.phaseDeg!!, 2.0)
+        val summary = assertNotNull(org.openosc.core.bode.BodeAnalysis.analyze(data.points))
+        assertEquals(org.openosc.core.bode.FilterKind.LOW_PASS, summary.kind)
+        assertEquals(1000.0, summary.highCornerHz!!, 30.0)
+        assertEquals(1, summary.order)
+        assertEquals(-20.0, summary.slopeDbPerDecade!!, 2.0)
+        assertEquals(1.0 / (2 * Math.PI * 1000), summary.timeConstant!!, 5e-6)
+
+        // Closing the panel gives the scope and the generator back as they were.
+        bode.action("EXIT")
+        expect("the generator off again", 5000) { while (s.query("OUTP?") != "0") delay(50) }
+        val after = engine.frame.value
+        expect("frames again", 8000) { engine.frame.first { it != null && it !== after } }
+        bode.stop()
+        engine.stop()
+    }
+    /** STOP halfway: the points so far stay, and the generator and the capture are the user's again. */
+    @Test
+    fun bodeStoppedHalfwayGivesTheInstrumentBack() = runBlocking {
+        control("CH1 GEN")
+        control("CH2 GEN NOTCH 2000 2")
+        val s = tracedSession()
+        val errors = errorsOf(s)
+        assertTrue(s.commandResult("SOUR:FUNC SQU").isEmpty())
+        assertTrue(s.commandResult("SOUR:FREQ 5000").isEmpty())
+        assertTrue(s.commandResult("OUTP ON").isEmpty())
+        val engine = ScopeEngine(s, scope)
+        engine.start()
+        expect("a frame", 5000) { engine.frame.first { it != null } }
+        val bode = org.openosc.core.bode.BodeControl(s, scope)
+        bode.start(200)
+        bode.action("OPEN")
+        expect("the setup rows", 8000) { bode.setup.first { it.isNotEmpty() } }
+        bode.action("RUN")
+        expect("four points", 30000) { bode.status.first { it != null && it.measured >= 4 } }
+        // The setup is the sweep's while it runs.
+        assertTrue(s.commandResult("BODE:CONT DENSITY,0").any { it.startsWith("-221") })
+        bode.action("STOP")
+        val stopped = expect("the sweep to stop", 5000) { bode.status.first { it?.state == "STOPPED" } }!!
+        assertTrue(stopped.measured in 4 until stopped.points, "$stopped")
+        val data = expect("the points so far", 5000) { bode.data.first { it != null && it.points.size == stopped.measured } }!!
+        assertEquals(stopped.measured, data.points.size)
+        assertTrue(data.points.all { it.gainDb != null }, "flags ${data.points.map { it.flags }}")
+        assertEquals("SQU", s.query("SOUR:FUNC?"))
+        assertEquals(5000.0, s.query("SOUR:FREQ?")!!.toDouble(), 0.01)
+        assertEquals("1", s.query("OUTP?"))
+        bode.action("EXIT")
+        val after = engine.frame.value
+        expect("frames again", 8000) { engine.frame.first { it != null && it !== after } }
+        assertTrue(bode.message.value == null, "${bode.message.value}")
+        assertTrue(errors.none { !it.startsWith("-221") }, "errors: $errors")
+        bode.stop()
+        engine.stop()
+    }
+    /** Run opens the panel itself; a refusal says why in words; the Custom drive's codes are set as numbers. */
+    @Test
+    fun bodeRunOpensThePanelAndTakesCustomCodes() = runBlocking {
+        control("CH1 GEN")
+        control("CH2 GEN HP 100")
+        val s = tracedSession()
+        val engine = ScopeEngine(s, scope)
+        engine.start()
+        expect("a frame", 5000) { engine.frame.first { it != null } }
+        val bode = org.openosc.core.bode.BodeControl(s, scope)
+        bode.start(200)
+
+        engine.stopAcquisition() // HOLD: the meter does not open Bode over a held record.
+        expect("held", 5000) { engine.status.first { it?.stopped == true } }
+        bode.run()
+        val refused = expect("the refusal", 5000) { bode.message.first { it != null } }!!
+        assertTrue(refused.contains("not on HOLD") && refused.contains("-221"), refused)
+        assertEquals("IDLE", s.query("BODE:STAT?")!!.substringBefore(','))
+        engine.run()
+        expect("running", 5000) { engine.status.first { it?.stopped == false } }
+
+        bode.action("OPEN")
+        expect("the setup rows", 8000) { bode.setup.first { r -> r.any { it.key == "DRIVE" } } }
+        bode.setRow("DRIVE", org.openosc.core.bode.BodeControl.CUSTOM_DRIVE)
+        val codes = expect("the custom codes", 5000) { bode.setup.first { r -> r.any { it.key == "HIGHCODE" } } }
+        assertEquals(0, codes.first { it.key == "LOWCODE" }.number)
+        assertEquals(1600, codes.first { it.key == "HIGHCODE" }.number) // BodePreferences' default: the Low level's span.
+        bode.setNumber("HIGHCODE", 3000)
+        // Read back: the low code's range follows the high one.
+        expect("the high code", 5000) { bode.setup.first { r -> r.any { it.key == "LOWCODE" && it.max == 2999 } } }
+        assertEquals(3000, bode.setup.value.first { it.key == "HIGHCODE" }.number)
+        bode.setNumber("LOWCODE", 3500) // Above the high code: the meter refuses it.
+        val outside = expect("the refusal", 5000) { bode.message.first { it?.contains("-222") == true } }!!
+        assertTrue(outside.startsWith("That value is outside"), outside)
+        expect("the low code kept", 5000) { bode.setup.first { r -> r.any { it.key == "LOWCODE" && it.number == 0 } } }
+        bode.setNumber("LOWCODE", 1000)
+        bode.setRow("START", 9) // 1 kHz
+        bode.setRow("STOP", 12) // 10 kHz
+        bode.setRow("DENSITY", 0)
+        expect("1 kHz to 10 kHz", 5000) { while (s.query("BODE:CONT? STOP") != "12,\"10kHz\"") delay(50) }
+        bode.run()
+        val done = expect("the sweep", 30000) { bode.status.first { it != null && it.state == "DONE" } }!!
+        assertEquals(6, done.points)
+        val data = expect("all points", 5000) { bode.data.first { it != null && it.points.size == 6 } }!!
+        // A 100 Hz high pass passes 1 kHz to 10 kHz: within 0.05 dB of flat, phase falling from +5.7°.
+        assertTrue(data.points.all { kotlin.math.abs(it.gainDb!!) < 0.1 }, "gains ${data.points.map { it.gainDb }}")
+        assertEquals(5.7, data.points.first().phaseDeg!!, 1.0)
+        assertTrue(bode.message.value == null || !bode.message.value!!.contains("RUN"), "${bode.message.value}")
+        assertEquals("CUSTOM", s.query("BODE:CONT? DRIVE")!!.substringAfter('"').trimEnd('"').uppercase())
+        bode.action("EXIT")
+        bode.stop()
+        engine.stop()
     }
 }

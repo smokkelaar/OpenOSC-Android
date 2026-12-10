@@ -31,6 +31,7 @@ tasks.test {
     if (hostLib.exists()) systemProperty("java.library.path", hostLib.absolutePath)
     // FirmwareEmulatorTest runs against tools/firmware-emulator when OPENOSC_EMULATOR names its binary.
     System.getenv("OPENOSC_EMULATOR")?.let { systemProperty("openosc.emulator", it) }
+    System.getenv("OPENOSC_EMULATOR_706")?.let { systemProperty("openosc.emulator706", it) }
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
