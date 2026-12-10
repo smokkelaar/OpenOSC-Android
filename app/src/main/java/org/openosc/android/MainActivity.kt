@@ -83,6 +83,11 @@ class MainActivity : ComponentActivity() {
         if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return
         val c = vm.connection.value
         if (c is Connection.Connected || c is Connection.Connecting) return
+        // A meter that keeps restarting would be reconnected (and restarted) over and over.
+        if (!vm.autoConnectAllowed()) {
+            vm.appendLog(". not connecting by itself: the meter dropped the link twice right after connecting")
+            return
+        }
         vm.connectUsb()
     }
 }

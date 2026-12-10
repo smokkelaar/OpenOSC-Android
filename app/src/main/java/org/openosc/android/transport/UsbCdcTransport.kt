@@ -39,8 +39,11 @@ class UsbCdcTransport private constructor(
                 if (closed) throw LinkClosedException("USB closed")
                 val n = minOf(data.size - off, 16 * 1024)
                 val chunk = if (off == 0 && n == data.size) data else data.copyOfRange(off, off + n)
-                val sent = connection.bulkTransfer(outEp, chunk, chunk.size, 1000)
-                if (sent < 0) throw IOException("USB write failed")
+                val sent = connection.bulkTransfer(outEp, chunk, chunk.size, 2000)
+                if (sent < 0) {
+                    if (closed) throw LinkClosedException("USB closed")
+                    throw IOException("USB write failed: the meter took no data for 2 s or left the USB bus (did it restart?)")
+                }
                 off += sent
             }
         }
@@ -80,6 +83,8 @@ class UsbCdcTransport private constructor(
         val coding = byteArrayOf(0x00, 0xC2.toByte(), 0x01, 0x00, 0, 0, 8)
         connection.controlTransfer(0x21, 0x20, 0, iface.id, coding, coding.size, 500)
         setControlLines(true)
+        // As the desktop app: let the device settle after DTR before the first command.
+        Thread.sleep(200)
         // Drop stale bytes left from an earlier session.
         val junk = ByteArray(4096)
         var tries = 0

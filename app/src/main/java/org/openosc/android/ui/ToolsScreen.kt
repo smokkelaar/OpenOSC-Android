@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontFamily
@@ -438,6 +439,12 @@ private fun ConsoleCard(vm: AppViewModel) {
             session?.traceTraffic = it
         }
         SectionTitle("Log")
+        val context = LocalContext.current
+        var shareNote by remember { mutableStateOf<String?>(null) }
+        FlowRow {
+            ActionButton("Share log") { shareNote = shareBytes(context, "openosc-log-${stamp()}.txt", "text/plain", vm.logReport().toByteArray()) }
+        }
+        shareNote?.let { Text(it, color = Palette.warn, fontSize = 12.sp) }
         Text(
             log.takeLast(40).joinToString("\n").ifEmpty { "(empty)" },
             color = Palette.textDim,
