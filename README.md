@@ -45,6 +45,9 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   modulates the clock: a spread-spectrum sweep (with its swing and rate), periodic jitter
   from a regulator or PLL, or mains hum. The scope's own limit per edge is shown, so a clean
   clock is not taken for a jittery one. The edges export as CSV.
+- Time base calibration: measure a known clock (a 10 MHz GPS or rubidium reference, a TCXO,
+  a GPS module's 1 PPS) and the app corrects every time and frequency for the meter's own
+  crystal, so the ppm of the oscillator check means something.
 - Saved setups on the phone: channels, time base, trigger and sweep under a name, recalled
   with one tap.
 - History: the last 100 frames stay on the phone, so you can slide back after a glitch.

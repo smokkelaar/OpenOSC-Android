@@ -41,6 +41,7 @@ class TimingTest {
     fun periodicJitter() {
         val r = assertNotNull(Timing.analyze(capture { Timing.demoClock("PJ", it) }, 0.0, dt))
         assertEquals(1e6, r.frequency, 50.0)
+        assertTrue(r.frequencySigma > 0 && r.frequencySigma < 50.0, "${r.frequencySigma}")
         val m = assertNotNull(r.main, r.summary)
         assertEquals(200e3, m.frequency, 2e3)
         assertEquals(5e-9, m.amplitude, 1e-9)
@@ -115,5 +116,23 @@ class TimingDemoTest {
             engine.stop()
             scope.cancel()
         }
+    }
+}
+
+class TimebaseCalibrationTest {
+    @Test
+    fun aCorrectionScalesEveryInterval() {
+        val pre = org.openosc.core.model.Preamble(0, 0, 4000, 1, 9.7e-9, 0.0, 0.0, 1.0, 0.0, 0.0)
+        val g = Random(2)
+        val v = FloatArray(4000) { (Timing.demoClock("CLEAN", it * 9.7e-9) + 0.01 * g.nextDouble(-1.0, 1.0)).toFloat() }
+        val frame = org.openosc.core.model.Frame(1, listOf(org.openosc.core.model.Trace(1, pre, v, null)))
+        val proc = org.openosc.core.analysis.FrameProcessor()
+        val plain = proc.process(frame, org.openosc.core.analysis.ProcessingOptions(measure = false)).traces[1]!!
+        // A meter whose crystal runs 50 ppm slow reads 1 MHz as 1.00005 MHz; the correction undoes it.
+        val fixed = proc.process(frame, org.openosc.core.analysis.ProcessingOptions(measure = false, timebasePpm = -50.0)).traces[1]!!
+        assertEquals(plain.dt * (1 - 50e-6), fixed.dt, 1e-18)
+        val f1 = Timing.analyze(plain.samples(), plain.t0, plain.dt)!!.frequency
+        val f2 = Timing.analyze(fixed.samples(), fixed.t0, fixed.dt)!!.frequency
+        assertEquals(50.0, (f2 / f1 - 1) * 1e6, 0.01)
     }
 }

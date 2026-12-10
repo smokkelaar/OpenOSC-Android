@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -56,6 +57,9 @@ internal fun TimingPanel(vm: AppViewModel, p: ProcessedFrame?, stopped: Boolean,
     val connection by vm.connection.collectAsState()
     val demo = (connection as? org.openosc.android.Connection.Connected)?.demo == true
     var demoClock by remember { mutableStateOf<String?>(null) }
+    val processing by vm.processing.collectAsState()
+    var refText by rememberSaveable { mutableStateOf("") }
+    var calNote by remember { mutableStateOf<String?>(null) }
     DisposableEffect(engine) { onDispose { if (demoClock != null) engine?.command("DEMO:CLOCK OFF") } }
 
     LaunchedEffect(p, channel) {
@@ -75,7 +79,7 @@ internal fun TimingPanel(vm: AppViewModel, p: ProcessedFrame?, stopped: Boolean,
             Text(r.summary, color = Palette.text, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.testTag("timing-summary"))
             TimingChart(r, plot, Modifier.fillMaxWidth().height(130.dp).padding(top = 4.dp))
             val lines = listOf(
-                "Frequency" to "${Units.format(r.frequency, "Hz", 7)}  (${r.edges.size} edges)",
+                "Frequency" to "${Units.format(r.frequency, "Hz", 8)} ±%.2g ppm  (%d edges)".format(r.frequencySigma / r.frequency * 1e6, r.edges.size),
                 "Period jitter" to "${Units.format(r.periodRms, "s", 3)} rms, ${Units.format(r.periodPkPk, "s", 3)} pk-pk",
                 "Cycle to cycle" to "${Units.format(r.c2cRms, "s", 3)} rms, ${Units.format(r.c2cMax, "s", 3)} max",
                 "TIE" to "${Units.format(r.tieRms, "s", 3)} rms, ${Units.format(r.tiePkPk, "s", 3)} pk-pk",
@@ -128,6 +132,45 @@ internal fun TimingPanel(vm: AppViewModel, p: ProcessedFrame?, stopped: Boolean,
             }
             saveNote?.let { Text(it, color = Palette.textDim, fontSize = 11.sp) }
         }
+        SectionTitle("Calibrate the time base")
+        Text(
+            "Feed a known clock to the channel (a 10 MHz GPS or rubidium reference, a TCXO, a GPS module's 1 PPS), take a single " +
+                "capture and enter its frequency. Every time and frequency is then corrected for the meter's crystal, which matters " +
+                "for the ppm of the oscillator check.",
+            color = Palette.textDim, fontSize = 12.sp,
+        )
+        OutlinedTextField(
+            value = refText,
+            onValueChange = { refText = it },
+            label = { Text("Reference frequency, e.g. 10M") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+            ActionButton("Calibrate", Palette.ok) {
+                val ref = Units.parse(refText)?.takeIf { it > 0 }
+                val res = result
+                calNote = when {
+                    ref == null -> "Enter the reference's frequency first."
+                    res == null -> "No clock measured on CH$channel yet."
+                    kotlin.math.abs(res.frequency / ref - 1) > 2e-3 -> "CH$channel measures ${Units.format(res.frequency, "Hz", 6)}, too far from ${Units.format(ref, "Hz", 6)} to be that reference."
+                    else -> vm.calibrateTimebase(res.frequency, ref)?.let {
+                        "Correction set to %+.2f ppm (this capture's uncertainty ±%.2g ppm).".format(it, res.frequencySigma / res.frequency * 1e6)
+                    } ?: "The correction would be over 2000 ppm: not saved."
+                }
+            }
+            if (processing.timebasePpm != 0.0) {
+                SmallButton("Reset") {
+                    vm.updateProcessing { it.copy(timebasePpm = 0.0) }
+                    calNote = "Correction removed."
+                }
+            }
+        }
+        Text(
+            if (processing.timebasePpm == 0.0) "No correction: the meter's own crystal." else "Correction now: %+.2f ppm.".format(processing.timebasePpm),
+            color = Palette.textDim, fontSize = 12.sp,
+        )
+        calNote?.let { Text(it, color = Palette.text, fontSize = 12.sp) }
         Text(
             "Period jitter: how much single periods differ. Cycle to cycle: between neighbouring periods. TIE: each edge against an " +
                 "ideal clock fitted to all of them; its spectrum shows what modulates the clock.",

@@ -88,6 +88,11 @@ data class ProcessingOptions(
     val ets: Int = 1,
     /** Channel whose rising mid-level crossing aligns the frames for equivalent-time sampling. */
     val etsChannel: Int = 1,
+    /**
+     * The meter's time base error in ppm, from a calibration against a reference clock: every
+     * sample interval is scaled by 1 + ppm·10⁻⁶, so frequencies and times come out right.
+     */
+    val timebasePpm: Double = 0.0,
 )
 
 /** A trace ready to draw: volts at t0 + i*dt; [max] set for min/max (peak) data. */
@@ -243,6 +248,10 @@ class FrameProcessor {
             if (etsCoverage >= 0.6) acc.result()?.let { traces.putAll(it) }
         } else if (o.ets <= 1) {
             ets = null
+        }
+        if (o.timebasePpm != 0.0) {
+            val k = 1 + o.timebasePpm * 1e-6
+            for ((ch, t) in traces.entries.toList()) traces[ch] = DisplayTrace(ch, t.t0 * k, t.dt * k, t.min, t.max)
         }
 
         val c1 = traces[1]

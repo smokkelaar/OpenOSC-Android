@@ -29,6 +29,8 @@ object Timing {
         /** Rising edge times (s, the record's time). */
         val edges: DoubleArray,
         val frequency: Double,
+        /** Standard uncertainty of [frequency] from the scatter of the edges about the fit (Hz). */
+        val frequencySigma: Double,
         val periodRms: Double,
         val periodPkPk: Double,
         val c2cRms: Double,
@@ -172,6 +174,8 @@ object Timing {
         val c2c = DoubleArray(p.size - 1) { p[it + 1] - p[it] }
         val c2cRms = sqrt(c2c.sumOf { it * it } / c2c.size)
         val tieRms = sqrt(tie.sumOf { it * it } / k)
+        val slopeSigma = sqrt(tie.sumOf { it * it } / (k - 2)) / sqrt(sxx)
+        val frequencySigma = f0 * slopeSigma / period
         // The scope's limit: voltage noise over the slope, or the sample grid for an edge within one sample.
         val sigmaV = max(noise(v), q / sqrt(12.0))
         val slope = slopes.average()
@@ -241,7 +245,7 @@ object Timing {
             if (unresolved) " The edges are faster than one sample, so each is timed to about ±${fmt(dt / 2, "s")}: a faster time base resolves more." else ""
         return Result(
             unresolved = unresolved,
-            edges = t, frequency = f0,
+            edges = t, frequency = f0, frequencySigma = frequencySigma,
             periodRms = periodRms, periodPkPk = p.max() - p.min(),
             c2cRms = c2cRms, c2cMax = c2c.maxOf { abs(it) },
             tieRms = tieRms, tiePkPk = tie.max() - tie.min(),
