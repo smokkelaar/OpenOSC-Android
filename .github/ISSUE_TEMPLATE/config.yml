@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Features that still need testing on real hardware
+    url: https://github.com/smokkelaar/openosc-android/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aneeds-verification
+    about: Pick a "Verify:" issue that matches your meter, phone and test gear.
