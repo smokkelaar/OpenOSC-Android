@@ -1,0 +1,88 @@
+name: Hardware verification report
+description: Report what happened when you tried a feature on a real meter and phone.
+title: "Report: <feature> on <meter> / Android <version>"
+labels: ["status:needs-verification"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! The app has only been tried in demo mode so far, so every report on real hardware helps.
+        If a **Verify:** issue already exists for the feature, you can also post this report as a comment there.
+  - type: input
+    id: issue
+    attributes:
+      label: Verification issue
+      description: The "Verify:" issue this report belongs to, e.g. #12
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Works as expected
+        - Partly works
+        - Does not work
+    validations:
+      required: true
+  - type: dropdown
+    id: meter
+    attributes:
+      label: Meter
+      options:
+        - ZT703S
+        - ZT706S
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: OpenOSC firmware version
+      description: From the meter's About screen or `*IDN?` in Tools → SCPI console
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone model and Android version
+      placeholder: Pixel 7, Android 15
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App version
+      description: The dev-build date or release tag you installed
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection
+      options:
+        - USB-C (OTG)
+        - Wi-Fi
+        - Bluetooth LE
+    validations:
+      required: true
+  - type: textarea
+    id: gear
+    attributes:
+      label: Test gear used
+      description: Probes (1x/10x), supply, boards, parts, car, ...
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did and what you saw
+      description: Follow the steps in the issue; note anything that differed from the expected result.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Drop pictures (Save/Share picture includes the settings), CSV files, meter readings for comparison, or the SCPI traffic log when something fails.
+    validations:
+      required: true
