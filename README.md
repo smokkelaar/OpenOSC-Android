@@ -57,6 +57,11 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   battery's dip, the cranking time and speed, and the relative compression of the cylinders
   (each compression stroke leaves a dip in the battery voltage; a weak cylinder a shallower
   one, found by its position when the cylinder count is entered).
+- Fuel injectors on their control wire: the injection time, the voltage while open (a
+  weak driver or ground), the switch-off spike (shorted turns give a low one) and the
+  needle's closing bump; with two pulses on screen the rpm and duty. Lambda (oxygen)
+  sensors: rich and lean levels, the switching rate and the lean-to-rich and rich-to-lean
+  times, so a lazy or stuck sensor shows up.
 - Speed sensors: rpm from a Hall, optical or inductive pickup; a crankshaft trigger wheel
   (60−2, 36−1, …) is recognised from its gap, so no tooth count is needed, and an uneven
   tooth spacing (a damaged tooth, a loose sensor) is flagged.
@@ -144,7 +149,7 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 
 **Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
 files, settings, parts on the component tester, and a filter, a woofer and other parts for
-the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, a car battery for the car checks, and a UART,
+the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, a car battery, injectors and lambda sensors for the car checks, and a UART,
 CAN or LIN bus on CH2 for the decoders), so the whole app can be tried without a meter.
 
 ## Connecting

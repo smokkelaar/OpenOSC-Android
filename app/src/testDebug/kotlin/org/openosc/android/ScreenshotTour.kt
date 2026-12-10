@@ -199,6 +199,14 @@ class ScreenshotTour {
         waitFor(15000, "the flicker verdict") { compose.onAllNodesWithText("Stroboscopic visibility (SVM)").fetchSemanticsNodes().isNotEmpty() }
         settle(2000)
         shot("10c-scope-light")
+        // Fuel injector: switch-on, the spike and the needle's bump.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Fuel injector").performScrollTo().performClick()
+        compose.onNodeWithText("Good injector").performScrollTo().performClick()
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the injector verdict") { compose.onAllNodesWithText("Switch-off spike").fetchSemanticsNodes().isNotEmpty() }
+        settle(2000)
+        shot("10d-scope-injector")
         compose.onNodeWithText("Close").performClick()
     }
 

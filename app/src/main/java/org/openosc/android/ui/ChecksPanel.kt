@@ -68,7 +68,7 @@ private fun applyCheckSetup(e: ScopeEngine, s: CheckSetup) {
     if (s.single) {
         e.single()
     } else {
-        e.setSweep(Sweep.AUTO)
+        e.setSweep(if (s.normal) Sweep.NORMAL else Sweep.AUTO)
         e.run()
     }
 }
@@ -120,6 +120,14 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                     val t = p?.traces?.get(1)
                     val avg = remember(nominal) { org.openosc.core.analysis.TdrCheck.Averager() }
                     remember(p, nominal) { org.openosc.core.analysis.TdrCheck.check(t?.samples(), t?.dt ?: 0.0, nominal, avg) }
+                }
+                CheckKind.INJECTOR -> {
+                    val t = p?.traces?.get(1)
+                    remember(p) { org.openosc.core.analysis.CarSensors.injector(t?.samples(), t?.dt ?: 0.0) }
+                }
+                CheckKind.LAMBDA -> {
+                    val t = p?.traces?.get(1)
+                    remember(p) { org.openosc.core.analysis.CarSensors.lambda(t?.samples(), t?.dt ?: 0.0) }
                 }
                 CheckKind.LIGHT -> {
                     val t = p?.traces?.get(1)
@@ -206,15 +214,18 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (demo && (k == CheckKind.CHARGING || k == CheckKind.CRANKING || k == CheckKind.SPEED)) {
+        if (demo && (k == CheckKind.CHARGING || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.INJECTOR || k == CheckKind.LAMBDA)) {
             val options = when (k) {
                 CheckKind.CHARGING -> listOf("REST", "RUN", "DIODE")
                 CheckKind.CRANKING -> listOf("CRANK")
+                CheckKind.INJECTOR -> listOf("INJECTOR", "INJWEAK")
+                CheckKind.LAMBDA -> listOf("LAMBDA", "LAZY")
                 else -> listOf("WHEEL")
             }
             val names = mapOf(
                 "REST" to "Engine off", "RUN" to "Running", "DIODE" to "Bad diode", "CRANK" to "A start, one weak cylinder",
-                "WHEEL" to "Crankshaft sensor at idle",
+                "WHEEL" to "Crankshaft sensor at idle", "INJECTOR" to "Good injector", "INJWEAK" to "Shorted turns",
+                "LAMBDA" to "Good sensor", "LAZY" to "Lazy sensor",
             )
             ChoiceRow("Demo car", options, demoCar ?: "", { names[it] ?: it }, Palette.ok) { m ->
                 demoCar = m

@@ -26,6 +26,8 @@ data class CheckSetup(
     val auto: Boolean = false,
     /** Channel offset in volts (the firmware allows ±4 divisions); null: the default for the coupling. */
     val offset: Double? = null,
+    /** Normal sweep: only triggered frames (for pulses that come rarely, such as an injector at idle). */
+    val normal: Boolean = false,
 )
 
 enum class CheckKind(val title: String, val hint: String) {
@@ -41,6 +43,14 @@ enum class CheckKind(val title: String, val hint: String) {
     CRANKING(
         "Car start and compression",
         "CH1 on the battery, then crank the engine: the capture starts on the dip. Shows the battery's dip, cranking speed and how even the cylinders compress. Enter the cylinder count to find a weak one.",
+    ),
+    INJECTOR(
+        "Fuel injector",
+        "CH1 on the injector's control wire (the one the ECU switches to ground), with the 10× probe: the switch-off spike reaches 60–80 V. Engine idling or cranking.",
+    ),
+    LAMBDA(
+        "Lambda (O2) sensor",
+        "CH1 on the signal wire of a narrowband (zirconia) sensor, engine warm at about 2000 rpm. It should swing between below 0.2 and above 0.8 V, fast and about once a second or more.",
     ),
     SPEED(
         "Speed sensor (rpm)",
@@ -91,6 +101,10 @@ object Checks {
         CheckKind.STEP -> CheckSetup(ac = false, voltsPerDiv = 1.0, secondsPerDiv = 1e-3, triggerLevel = 1.0, auto = true)
         // 2.4 µs on screen: a round trip of up to about 230 m of coax.
         CheckKind.CABLE -> CheckSetup(ac = false, voltsPerDiv = 0.5, secondsPerDiv = 200e-9, triggerLevel = 0.8, triggerPositionPercent = 10.0)
+        // −10 to 70 V on screen, one pulse with its spike and the needle's bump; only triggered frames.
+        CheckKind.INJECTOR -> CheckSetup(ac = false, voltsPerDiv = 10.0, secondsPerDiv = 1e-3, triggerLevel = 7.0, triggerRising = false, triggerPositionPercent = 20.0, offset = -30.0, normal = true)
+        // 0–1.6 V and ten seconds on screen (rolling).
+        CheckKind.LAMBDA -> CheckSetup(ac = false, voltsPerDiv = 0.2, secondsPerDiv = 1.0, triggerLevel = 0.45, offset = -0.8)
         // A few revolutions of a wheel at idle on screen.
         CheckKind.SPEED -> CheckSetup(ac = true, voltsPerDiv = 2.0, secondsPerDiv = 20e-3, triggerLevel = 0.0)
         // 0–16 V on screen: 2 V/div with the trace four divisions down.
