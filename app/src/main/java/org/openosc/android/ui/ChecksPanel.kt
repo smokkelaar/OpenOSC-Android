@@ -122,6 +122,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:BATTERY OFF")
                 e.command("DEMO:SMPS OFF")
                 e.command("DEMO:POT OFF")
+                e.command("DEMO:AMP OFF")
             }
         }
     }
@@ -206,6 +207,12 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                         org.openosc.core.analysis.BatteryIr.check(t?.samples(), t?.dt ?: 0.0, org.openosc.core.analysis.BatteryIr.parse(nominalText).first)
                     }
                 }
+                CheckKind.AMP -> {
+                    val a = p?.traces?.get(1)
+                    val b = p?.traces?.get(2)
+                    val dc = e.settings.value?.channel(2)?.acCoupled != true
+                    remember(p, dc) { org.openosc.core.analysis.AmpDistortion.check(a?.samples(), b?.samples(), a?.dt ?: 0.0, dc) }
+                }
                 CheckKind.POT -> {
                     val t = p?.traces?.get(1)
                     remember(p, nominal) { org.openosc.core.analysis.PotSweep.check(t?.samples(), t?.dt ?: 0.0, nominal) }
@@ -286,6 +293,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:BATTERY OFF")
                 e.command("DEMO:SMPS OFF")
                 e.command("DEMO:POT OFF")
+                e.command("DEMO:AMP OFF")
             }
             demoRc = false
             demoCar = null
@@ -303,7 +311,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             return@Panel
         }
         Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
-        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP || k == CheckKind.MAINS || k == CheckKind.MOTOR || k == CheckKind.COIL || k == CheckKind.BATTERY || k == CheckKind.SWITCHER || k == CheckKind.CAMCRANK || k == CheckKind.POT) {
+        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP || k == CheckKind.MAINS || k == CheckKind.MOTOR || k == CheckKind.COIL || k == CheckKind.BATTERY || k == CheckKind.SWITCHER || k == CheckKind.CAMCRANK || k == CheckKind.POT || k == CheckKind.AMP) {
             OutlinedTextField(
                 value = nominalText,
                 onValueChange = { nominalText = it },
@@ -323,6 +331,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                             CheckKind.BATTERY -> "Load resistor and battery voltage, e.g. 2.2/3.7"
                             CheckKind.SWITCHER -> "Input and output voltage, e.g. 12/5"
                             CheckKind.POT -> "Supply voltage, e.g. 5"
+                            CheckKind.AMP -> "Output peak voltage, e.g. 6 (sets CH2's V/div)"
                             CheckKind.CAMCRANK -> "Known-good angle of the cam's rising edge, ° after the gap (optional)"
                             CheckKind.LIGHT -> "Dark level in volts (optional), if the covered sensor does not read 0 V"
                             else -> "Resistor (optional), e.g. 10k: gives C = τ/R"
@@ -389,6 +398,23 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 ChoiceRow("Demo 100 µH coil on 12 V, 0.1 Ω shunt", names.keys.toList(), demoSignal ?: "", { names[it] ?: it }, Palette.ok) { m ->
                     demoSignal = m
                     e.command("DEMO:COIL $m")
+                }
+            }
+        }
+        if (k == CheckKind.AMP) {
+            val gen by vm.generator.collectAsState()
+            ActionButton("Generator: 1 kHz sine") {
+                gen?.let { g ->
+                    g.setShape(org.openosc.core.gen.GenShape.SINE)
+                    g.setFrequency(1000.0)
+                    g.setOutput(true)
+                }
+            }
+            if (demo) {
+                val names = mapOf("GOOD" to "Clean amplifier", "XOVER" to "Bias too low", "CLIP" to "Clipping", "DC" to "DC on the output")
+                ChoiceRow("Demo amplifier (6×) on CH2", names.keys.toList(), demoSignal ?: "", { names[it] ?: it }, Palette.ok) { m ->
+                    demoSignal = m
+                    e.command("DEMO:AMP $m")
                 }
             }
         }

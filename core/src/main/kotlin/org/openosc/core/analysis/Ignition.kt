@@ -142,7 +142,11 @@ object Ignition {
         var oscillations = 0
         var ringFrequency: Double? = null
         if (burnTime != null) {
-            val h = max(1.0, max(0.05 * ((burnVoltage ?: burnLevel0) - battery), 2 * lsb))
+            // Lobes of at least 15 % of the first swing (the dip as the spark goes out), so the count
+            // does not hang on the noise or the V/div.
+            var first = 0.0
+            for (i in e..min(n - 1, e + (200e-6 / dt).toInt())) first = max(first, abs(sm[i] - battery))
+            val h = max(max(1.0, 2 * lsb), 0.15 * first)
             val end = min(n - 1, e + (3e-3 / dt).toInt())
             var above = false
             val ups = ArrayList<Int>()

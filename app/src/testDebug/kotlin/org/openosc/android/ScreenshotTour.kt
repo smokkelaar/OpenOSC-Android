@@ -306,6 +306,15 @@ class ScreenshotTour {
         waitFor(25000, "the pot's dropout") { compose.onAllNodesWithText("Dropout at", substring = true).fetchSemanticsNodes().isNotEmpty() }
         settle(1500)
         shot("10o-scope-pot")
+        // An amplifier whose output stage is under-biased.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Audio amplifier distortion").performScrollTo().performClick()
+        compose.onNodeWithText("Bias too low").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("6")
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the amplifier verdict") { compose.onAllNodesWithText("Added by the amplifier").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10p-scope-amplifier")
         compose.onNodeWithText("Close").performClick()
         // Let the panel go first: closing it turns the demo's check signals off, and that must
         // reach the instrument before the search's capture below.

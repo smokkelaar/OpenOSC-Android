@@ -170,6 +170,9 @@ class DemoInstrument(
     // CH1 on a throttle position sensor swept by hand (DEMO:POT GOOD|WORN|OFF).
     private var pot = "OFF"
 
+    // CH2 on the output of an amplifier fed with CH1's sine (DEMO:AMP GOOD|XOVER|CLIP|DC|OFF).
+    private var amp = "OFF"
+
     // CH1 and CH2 on a brushless motor's phases A and B against C (DEMO:MOTOR GOOD|SHORT|OFF).
     private var motor = "OFF"
 
@@ -328,6 +331,12 @@ class DemoInstrument(
 
     private fun yinc(ch: Int) = chScale[ch - 1] * 3.0 / 80.0
 
+    /** CH1's own signal: a 1 V sine with 5 % of the third harmonic. */
+    private fun sine1(t: Double, phase: Double): Double {
+        val w = 2 * PI * signalFrequency1
+        return 1.0 * sin(w * t + phase) + 0.05 * sin(3 * w * t + 3 * phase)
+    }
+
     private fun signal(ch: Int, t: Double, phase: Double): Double = when (ch) {
         1 -> if (battery) {
             org.openosc.core.analysis.BatteryIr.demoCell(t + clock() / 1e9) + 0.02 * random.nextGaussian()
@@ -350,13 +359,14 @@ class DemoInstrument(
         } else if (light != "OFF") {
             org.openosc.core.analysis.LightFlicker.lamp(light, t + phase / (2 * PI * 1000.0)) + 0.003 * random.nextGaussian()
         } else if (car != "OFF") carLevel(if (car == "CRANK" || car.startsWith("INJ") || car.startsWith("IGN") || car.startsWith("CAM")) t else t + phase / (2 * PI * 1000.0)) else {
-            val w = 2 * PI * signalFrequency1
-            1.0 * sin(w * t + phase) + 0.05 * sin(3 * w * t + 3 * phase) + 0.01 * random.nextGaussian()
+            sine1(t, phase) + 0.01 * random.nextGaussian()
         }
         else -> if (motor != "OFF") {
             org.openosc.core.analysis.MotorCheck.demoLine(motor, 2, t) + 0.02 * random.nextGaussian()
         } else if (rails != "OFF") {
             org.openosc.core.analysis.PowerUp.demoRail(rails, 2, t) + 0.01 * random.nextGaussian()
+        } else if (amp != "OFF") {
+            org.openosc.core.analysis.AmpDistortion.demoOut(amp, sine1(t - 20e-6, phase)) + 0.02 * random.nextGaussian()
         } else if (car == "CAMCRANK" || car == "CAMJUMP") {
             org.openosc.core.analysis.CamCrank.demoCam(t, if (car == "CAMJUMP") 12.0 else 0.0) + 0.02 * random.nextGaussian()
         } else if (busBits.isNotEmpty()) busLevel(t, phase) else {
@@ -948,6 +958,7 @@ class DemoInstrument(
             "DEMO:I2C" -> if (query) reply(num(i2cPullUp)) else i2cPullUp = arg.trim().toDoubleOrNull()?.coerceIn(100.0, 1e6) ?: 0.0
             "DEMO:BATTERY" -> if (query) reply(if (battery) "ON" else "OFF") else battery = arg.trim().uppercase() == "ON"
             "DEMO:COIL" -> if (query) reply(coil) else coil = arg.trim().uppercase().takeIf { it in listOf("GOOD", "SAT") } ?: "OFF"
+            "DEMO:AMP" -> if (query) reply(amp) else amp = arg.trim().uppercase().takeIf { it in listOf("GOOD", "XOVER", "CLIP", "DC") } ?: "OFF"
             "DEMO:POT" -> if (query) reply(pot) else pot = arg.trim().uppercase().takeIf { it in listOf("GOOD", "WORN") } ?: "OFF"
             "DEMO:SMPS" -> if (query) reply(smps) else smps = arg.trim().uppercase().takeIf { it in listOf("GOOD", "DCM", "SKIP", "LOOP") } ?: "OFF"
             "DEMO:MOTOR" -> if (query) reply(motor) else motor = arg.trim().uppercase().takeIf { it in listOf("GOOD", "SHORT") } ?: "OFF"

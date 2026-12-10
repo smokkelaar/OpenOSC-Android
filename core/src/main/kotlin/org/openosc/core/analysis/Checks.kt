@@ -53,6 +53,11 @@ enum class CheckKind(val title: String, val hint: String, val group: CheckGroup 
         "I²C pull-ups and edges",
         "CH1 on SCL (or SDA) while the bus talks. Pick the supply. Checks the rise time against each bus mode and the low level; enter the pull-up to get the bus capacitance and the pull-up range that works.",
     ),
+    AMP(
+        "Audio amplifier distortion",
+        "The generator's sine (1 kHz) into the amplifier: CH1 on its input, CH2 on its output across a dummy load or the speaker, grounds on the amplifier's ground (for a bridged output, use the minus side, never ground). Enter the output's peak voltage, e.g. 6, so it stays on the screen. Compares the output with the input and names crossover distortion, clipping or slew limiting, and checks the DC on the output.",
+        group = CheckGroup.PARTS,
+    ),
     BOUNCE("Switch or relay bounce", "CH1 on the contact with a pull-up. Arms a single capture on the falling edge; press the button."),
     CHARGING(
         "Car battery and alternator",
@@ -190,6 +195,11 @@ object Checks {
             val vdiv = ceil125((nominal ?: 5.0) * 1.1 / 7)
             CheckSetup(ac = false, voltsPerDiv = vdiv, secondsPerDiv = 0.5, triggerLevel = (nominal ?: 5.0) / 2, offset = -3 * vdiv)
         }
+        // Five cycles of 1 kHz; the input at 0.5 V/div, the output DC coupled with its peak within 3.6 divisions.
+        CheckKind.AMP -> CheckSetup(
+            ac = true, voltsPerDiv = 0.5, secondsPerDiv = 0.5e-3, triggerLevel = 0.0,
+            ch2 = Ch2Setup(ac = false, voltsPerDiv = ceil125((nominal ?: 10.0) / 3.6), offset = 0.0),
+        )
         // 0–1.6 V and ten seconds on screen (rolling).
         CheckKind.LAMBDA -> CheckSetup(ac = false, voltsPerDiv = 0.2, secondsPerDiv = 1.0, triggerLevel = 0.45, offset = -0.8)
         // A few revolutions of a wheel at idle on screen.

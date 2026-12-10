@@ -120,6 +120,11 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   swept by hand while the scope rolls, every spot where a worn track loses the wiper is found
   with its place in the travel, so the same spot on every sweep stands out; a scratchy track
   and the end voltages (in % of the supply) too.
+- Audio amplifiers, input against output with the generator's sine: the gain and phase, the
+  distortion the amplifier adds (the generator's own harmonics, scaled by the gain and delay,
+  are taken off), and where in the cycle it sits, which names the cause: crossover distortion
+  from an output stage with too little bias, clipping, or slew-rate limiting. The DC on the
+  output, which cooks a loudspeaker's voice coil, too.
 - Coil saturation by the pulse test: the generator's short pulses switch the coil across a
   supply with a MOSFET, and CH1 watches the current through a shunt. The straight start of the
   ramp gives the inductance; where the ramp bends, the phone gives the currents at which L has
@@ -219,7 +224,7 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 
 **Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
 files, settings, parts on the component tester, and a filter, a woofer and other parts for
-the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, an I²C clock with weak or strong pull-ups, a board switching on its 3.3 and 1.8 V rails, a 1 MHz clock with spread spectrum or jitter, a 230/12 V mains transformer, a 14-pole brushless motor, a 100 µH coil on a pulse tester, an 18650 cell under a switched load, a 12 → 5 V buck converter (steady, light load, skipping or with an oscillating loop), a throttle sensor with a worn track, a car battery, injectors, ignition coils, a cam and crank pair and lambda sensors for the car checks, and a UART,
+the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, an I²C clock with weak or strong pull-ups, a board switching on its 3.3 and 1.8 V rails, a 1 MHz clock with spread spectrum or jitter, a 230/12 V mains transformer, a 14-pole brushless motor, a 100 µH coil on a pulse tester, an 18650 cell under a switched load, a 12 → 5 V buck converter (steady, light load, skipping or with an oscillating loop), a throttle sensor with a worn track, an amplifier on CH2 (clean, under-biased, clipping or with DC on its output), a car battery, injectors, ignition coils, a cam and crank pair and lambda sensors for the car checks, and a UART,
 CAN or LIN bus on CH2 for the decoders), so the whole app can be tried without a meter.
 
 ## Connecting
