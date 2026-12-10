@@ -114,6 +114,11 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                     val t = p?.traces?.get(1)
                     remember(p, nominal) { Checks.stepResult(t?.let { Checks.stepFit(it.samples(), it.dt) }, nominal) }
                 }
+                CheckKind.CABLE -> {
+                    val t = p?.traces?.get(1)
+                    val avg = remember(nominal) { org.openosc.core.analysis.TdrCheck.Averager() }
+                    remember(p, nominal) { org.openosc.core.analysis.TdrCheck.check(t?.samples(), t?.dt ?: 0.0, nominal, avg) }
+                }
                 CheckKind.SPEED -> {
                     val t = p?.traces?.get(1)
                     remember(p, nominal) { org.openosc.core.analysis.SpeedCheck.check(t?.samples(), t?.dt ?: 0.0, nominal?.toInt()) }
@@ -167,7 +172,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             return@Panel
         }
         Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
-        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED) {
+        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE) {
             OutlinedTextField(
                 value = nominalText,
                 onValueChange = { nominalText = it },
@@ -178,6 +183,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                             CheckKind.OSCILLATOR -> "Nominal frequency, e.g. 16M or 32.768k"
                             CheckKind.CRANKING -> "Cylinders (optional), e.g. 4"
                             CheckKind.SPEED -> "Pulses per revolution (not needed for a 60−2 wheel)"
+                            CheckKind.CABLE -> "Velocity factor (0.66 coax, 0.82 foam coax, 0.65 twisted pair)"
                             else -> "Resistor (optional), e.g. 10k: gives C = τ/R"
                         },
                     )
@@ -204,20 +210,26 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
         if (k == CheckKind.LOGIC || k == CheckKind.BOUNCE) {
             ChoiceRow(null, LogicFamily.entries, family, { it.label }) { family = it }
         }
-        if (k == CheckKind.STEP) {
+        if (k == CheckKind.STEP || k == CheckKind.CABLE) {
             val gen by vm.generator.collectAsState()
-            ActionButton("Generator: 100 Hz square") {
+            val hz = if (k == CheckKind.STEP) 100.0 else 100e3
+            ActionButton(if (k == CheckKind.STEP) "Generator: 100 Hz square" else "Generator: 100 kHz square") {
                 gen?.let { g ->
                     g.setShape(org.openosc.core.gen.GenShape.SQUARE)
-                    g.setFrequency(100.0)
+                    g.setFrequency(hz)
                     g.setOutput(true)
                 }
                 if (demo) {
-                    e.command("DEMO:PART CAP,${(nominal ?: 1000.0).coerceIn(10.0, 1e6).toInt()}")
+                    e.command(if (k == CheckKind.STEP) "DEMO:PART CAP,${(nominal ?: 1000.0).coerceIn(10.0, 1e6).toInt()}" else "DEMO:PART CABLE")
                     demoRc = true
                 }
             }
-            if (demo) Text("Demo: a 1 µF capacitor behind R (1 kΩ if empty) sits on CH1.", color = Palette.textDim, fontSize = 12.sp)
+            if (demo) {
+                Text(
+                    if (k == CheckKind.STEP) "Demo: a 1 µF capacitor behind R (1 kΩ if empty) sits on CH1." else "Demo: 30 m of open-ended 50 Ω coax on CH1.",
+                    color = Palette.textDim, fontSize = 12.sp,
+                )
+            }
         }
         ActionButton(if (k == CheckKind.BOUNCE || k == CheckKind.CRANKING) "Arm" else "Set up the scope", Palette.ok) {
             applyCheckSetup(e, Checks.setup(k, nominal, family))

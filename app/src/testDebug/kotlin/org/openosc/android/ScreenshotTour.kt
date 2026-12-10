@@ -183,6 +183,14 @@ class ScreenshotTour {
         waitFor(15000, "the start capture") { eng.status.value?.stopped == true && compose.onAllNodesWithText("Cranking speed").fetchSemanticsNodes().isNotEmpty() }
         settle(1500)
         shot("10-scope-car-start")
+        // Cable length: the demo's 30 m of open coax on the generator.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Cable length (TDR)").performScrollTo().performClick()
+        compose.onNodeWithText("Generator: 100 kHz square").performScrollTo().performClick()
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the cable's echo") { compose.onAllNodesWithText("Mean of").fetchSemanticsNodes().isNotEmpty() }
+        settle(2500)
+        shot("10b-scope-cable")
         compose.onNodeWithText("Close").performClick()
     }
 

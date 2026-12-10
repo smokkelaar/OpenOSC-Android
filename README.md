@@ -60,6 +60,11 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Speed sensors: rpm from a Hall, optical or inductive pickup; a crankshaft trigger wheel
   (60−2, 36−1, …) is recognised from its gap, so no tooth count is needed, and an uneven
   tooth spacing (a damaged tooth, a loose sensor) is flagged.
+- Cable length by time-domain reflectometry: the generator's square wave through a 50 Ω
+  resistor into a coax or twisted pair; the time between the launched edge and its echo
+  gives the length (with the cable's velocity factor) and whether the far end is open,
+  shorted or terminated, and the step height gives the cable's impedance. Finds a break in
+  a buried or built-in cable without digging.
 
 **Multimeter**
 - Big reading, every function, auto range, REL, HOLD, min/max/mean/σ and a trend chart.
@@ -134,7 +139,7 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 
 **Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
 files, settings, parts on the component tester, and a filter, a woofer and other parts for
-the phone sweep, an RC for the step check, a car battery for the car checks, and a UART,
+the phone sweep, an RC for the step check, 30 m of coax for the cable check, a car battery for the car checks, and a UART,
 CAN or LIN bus on CH2 for the decoders), so the whole app can be tried without a meter.
 
 ## Connecting

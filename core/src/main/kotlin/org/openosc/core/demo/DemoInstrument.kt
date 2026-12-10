@@ -340,6 +340,7 @@ class DemoInstrument(
             return arrayOf(a, b)
         }
         if (genShape == "SQU" && (part == "RES" || part == "CAP" || part == "IND")) return squareAcquire(part, n, dt, t0)
+        if (part == "CABLE") return cableAcquire(n, dt, t0)
         // The part's impedance at the drive frequency and at DC (re, im in ohms).
         val (zr, zi) = partImpedance(part, w)
         val (z0r, _) = partImpedance(part, 0.0)
@@ -407,6 +408,35 @@ class DemoInstrument(
             }
             a[i] = (v + 0.004 * random.nextGaussian()).toFloat()
             b[i] = (drive + 0.004 * random.nextGaussian()).toFloat()
+        }
+        if (chAc[0]) {
+            val m = a.average().toFloat()
+            for (i in 0 until n) a[i] -= m
+        }
+        if (chAc[1]) for (i in 0 until n) b[i] -= 1.65f
+        return arrayOf(a, b)
+    }
+
+    /**
+     * 30 m of open-ended 50 Ω coax (velocity factor 0.66) at CH1, fed by the generator's
+     * square through 50 Ω (CH2 on the generator): the TDR check's demo. The sample clock is
+     * not locked to the edge, so ETS fills in between samples.
+     */
+    private fun cableAcquire(n: Int, dt: Double, t0: Double): Array<FloatArray> {
+        val period = 1.0 / genFreq
+        val half = period / 2
+        val jitter = random.nextDouble(-0.5, 0.5) * dt
+        val a = FloatArray(n)
+        val b = FloatArray(n)
+        val open = org.openosc.core.analysis.TdrCheck.End.OPEN
+        for (i in 0 until n) {
+            val t = t0 + i * dt + jitter
+            var x = t % period
+            if (x < 0) x += period
+            fun at(y: Double) = org.openosc.core.analysis.TdrCheck.inputVoltage(y, 30.0, 0.66, 50.0, 50.0, open, 3.3, 12e-9)
+            val v = at(x) - at(x - half) + at(x + period - half) - at(x + period) // the previous falling edge's tail
+            a[i] = (v + 0.004 * random.nextGaussian()).toFloat()
+            b[i] = ((if (x < half) 3.3 else 0.0) + 0.004 * random.nextGaussian()).toFloat()
         }
         if (chAc[0]) {
             val m = a.average().toFloat()
@@ -844,7 +874,7 @@ class DemoInstrument(
             "DEMO:GLITCH" -> if (query) reply(glitchFrames.toString()) else glitchFrames = arg.trim().toIntOrNull()?.coerceIn(0, 100) ?: 1
             "DEMO:PART" -> if (query) reply(demoPart ?: "OFF") else {
                 val parts = arg.split(',').map { it.trim().uppercase() }
-                demoPart = parts[0].takeIf { it in listOf("RES", "CAP", "IND", "DIODE", "SPEAKER", "FILTER", "THRU") }
+                demoPart = parts[0].takeIf { it in listOf("RES", "CAP", "IND", "DIODE", "SPEAKER", "FILTER", "THRU", "CABLE") }
                 parts.getOrNull(1)?.toDoubleOrNull()?.takeIf { it > 0 }?.let { demoSense = it }
                 diodeTable = null
             }

@@ -46,6 +46,10 @@ enum class CheckKind(val title: String, val hint: String) {
         "Speed sensor (rpm)",
         "CH1 on a Hall, optical or inductive pickup (a crankshaft sensor, an ABS wheel, a fan's tach wire). A trigger wheel like 60−2 is recognised by itself; otherwise enter the pulses per revolution.",
     ),
+    CABLE(
+        "Cable length (TDR)",
+        "The generator's square through a 50 Ω resistor into the cable; CH1 on the cable's input. The echo from the far end gives its length and whether it is open or shorted; the length is averaged over frames.",
+    ),
     STEP(
         "RC step response",
         "CH1 on the capacitor of an RC (or a circuit's output) while a square wave drives it, such as the generator's. Enter R to get C (or L for an RL).",
@@ -81,6 +85,8 @@ object Checks {
         }
         CheckKind.LOGIC -> CheckSetup(ac = false, voltsPerDiv = ceil125(family.supply / 4), secondsPerDiv = 10e-6, triggerLevel = family.supply / 2)
         CheckKind.STEP -> CheckSetup(ac = false, voltsPerDiv = 1.0, secondsPerDiv = 1e-3, triggerLevel = 1.0, auto = true)
+        // 2.4 µs on screen: a round trip of up to about 230 m of coax.
+        CheckKind.CABLE -> CheckSetup(ac = false, voltsPerDiv = 0.5, secondsPerDiv = 200e-9, triggerLevel = 0.8, triggerPositionPercent = 10.0)
         // A few revolutions of a wheel at idle on screen.
         CheckKind.SPEED -> CheckSetup(ac = true, voltsPerDiv = 2.0, secondsPerDiv = 20e-3, triggerLevel = 0.0)
         // 0–16 V on screen: 2 V/div with the trace four divisions down.
