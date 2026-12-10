@@ -96,6 +96,10 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   starts too early, resets or confuses chips), the overshoot, the time to settle within 2 %,
   a rail that had not discharged before the start (no power-on reset), the levels against the
   nominal ones, and the order and delay between the two rails.
+- Battery internal resistance from a load step, like the testers for 18650 cells: with the
+  scope rolling, a known load resistor goes on for a second or two; the instant drop (and
+  rise when it goes off) gives the ohmic resistance, the further sag the chemistry's
+  polarisation. A cell's resistance rises as it wears.
 - Coil saturation by the pulse test: the generator's short pulses switch the coil across a
   supply with a MOSFET, and CH1 watches the current through a shunt. The straight start of the
   ramp gives the inductance; where the ramp bends, the phone gives the currents at which L has
@@ -195,7 +199,7 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 
 **Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
 files, settings, parts on the component tester, and a filter, a woofer and other parts for
-the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, an I²C clock with weak or strong pull-ups, a board switching on its 3.3 and 1.8 V rails, a 1 MHz clock with spread spectrum or jitter, a 230/12 V mains transformer, a 14-pole brushless motor, a 100 µH coil on a pulse tester, a car battery, injectors and lambda sensors for the car checks, and a UART,
+the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, an I²C clock with weak or strong pull-ups, a board switching on its 3.3 and 1.8 V rails, a 1 MHz clock with spread spectrum or jitter, a 230/12 V mains transformer, a 14-pole brushless motor, a 100 µH coil on a pulse tester, an 18650 cell under a switched load, a car battery, injectors and lambda sensors for the car checks, and a UART,
 CAN or LIN bus on CH2 for the decoders), so the whole app can be tried without a meter.
 
 ## Connecting

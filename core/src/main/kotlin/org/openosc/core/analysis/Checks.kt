@@ -100,6 +100,11 @@ enum class CheckKind(val title: String, val hint: String, val group: CheckGroup 
         "Never put the probes on the mains: use a small mains transformer (an AC-output plug-in adapter, 9–12 V AC) on CH1 and enter its ratio, e.g. 230/12. Gives the frequency, voltage, crest factor and harmonics against EN 50160.",
         group = CheckGroup.POWER,
     ),
+    BATTERY(
+        "Battery internal resistance",
+        "CH1 on the battery's own terminals (not on the load's wires). With the scope rolling, connect a known load resistor for a second or two, then disconnect it. Enter the resistor and the battery's voltage, e.g. 2.2/3.7.",
+        group = CheckGroup.POWER,
+    ),
     POWERUP(
         "Power-up of supply rails",
         "CH1 on the first rail and CH2 on a second one (optional), both grounds on the board's ground, then switch the board on: the capture starts as CH1 rises. Enter the rail voltages, e.g. 3.3/1.8, to check the levels too.",
@@ -170,6 +175,11 @@ object Checks {
         CheckKind.MAINS -> {
             val peak = 325.0 / (nominal ?: 19.17)
             CheckSetup(ac = true, voltsPerDiv = ceil125(peak * 1.15 / 4), secondsPerDiv = 20e-3, triggerLevel = 0.0)
+        }
+        // The battery fills the screen from 0 V four divisions down; 5 s on screen, rolling.
+        CheckKind.BATTERY -> {
+            val vdiv = ceil125((nominal ?: 4.2) * 1.05 / 8)
+            CheckSetup(ac = false, voltsPerDiv = vdiv, secondsPerDiv = 0.5, triggerLevel = (nominal ?: 4.2) * 0.5, offset = -4 * vdiv)
         }
         // 0 V three divisions down and room for the highest rail with 30 % overshoot; 10 ms on screen.
         CheckKind.POWERUP -> {

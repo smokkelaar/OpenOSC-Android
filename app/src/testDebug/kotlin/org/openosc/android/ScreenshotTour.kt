@@ -262,6 +262,15 @@ class ScreenshotTour {
         waitFor(15000, "the coil verdict") { compose.onAllNodesWithText("L halved at").fetchSemanticsNodes().isNotEmpty() }
         settle(1500)
         shot("10j-scope-coil")
+        // Battery internal resistance: the demo cell's load goes on and off while the scope rolls.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Battery internal resistance").performScrollTo().performClick()
+        compose.onNodeWithText("2.2 Ω load switched on and off").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("2.2/3.9")
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(25000, "the battery reading") { compose.onAllNodesWithText("Ohmic (load on)").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10k-scope-battery")
         compose.onNodeWithText("Close").performClick()
         // Search: one capture with a glitch on the 1 kHz sine; pulses above 1.5 V find it.
         val en = vm.engine.value!!

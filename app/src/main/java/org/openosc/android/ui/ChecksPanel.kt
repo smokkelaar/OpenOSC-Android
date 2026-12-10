@@ -113,6 +113,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:MAINS OFF")
                 e.command("DEMO:MOTOR OFF")
                 e.command("DEMO:COIL OFF")
+                e.command("DEMO:BATTERY OFF")
             }
         }
     }
@@ -122,7 +123,12 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
         val nominal = Units.parse(nominalText)
         val rails = org.openosc.core.analysis.PowerUp.parseRails(nominalText)
         // The mains check's field holds the transformer's ratio, such as 230/12.
-        val setupNominal = if (k == CheckKind.MAINS) org.openosc.core.analysis.MainsQuality.parseRatio(nominalText) else nominal
+        val setupNominal = when (k) {
+            CheckKind.MAINS -> org.openosc.core.analysis.MainsQuality.parseRatio(nominalText)
+            // The battery check's field is "load/voltage": the voltage sets V/div.
+            CheckKind.BATTERY -> org.openosc.core.analysis.BatteryIr.parse(nominalText).second
+            else -> nominal
+        }
         // The verdict comes first, so it stays in view in the short panel while measuring.
         if (k != null && armed) {
             val m = p?.measurements?.get(1)
@@ -173,6 +179,12 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                         } else {
                             org.openosc.core.analysis.CarChecks.cranking(t?.samples(), t?.dt ?: 0.0, nominal?.toInt())
                         }
+                    }
+                }
+                CheckKind.BATTERY -> {
+                    val t = p?.traces?.get(1)
+                    remember(p, nominalText) {
+                        org.openosc.core.analysis.BatteryIr.check(t?.samples(), t?.dt ?: 0.0, org.openosc.core.analysis.BatteryIr.parse(nominalText).first)
                     }
                 }
                 CheckKind.COIL -> {
@@ -241,6 +253,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:MAINS OFF")
                 e.command("DEMO:MOTOR OFF")
                 e.command("DEMO:COIL OFF")
+                e.command("DEMO:BATTERY OFF")
             }
             demoRc = false
             demoCar = null
@@ -258,7 +271,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             return@Panel
         }
         Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
-        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP || k == CheckKind.MAINS || k == CheckKind.MOTOR || k == CheckKind.COIL) {
+        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP || k == CheckKind.MAINS || k == CheckKind.MOTOR || k == CheckKind.COIL || k == CheckKind.BATTERY) {
             OutlinedTextField(
                 value = nominalText,
                 onValueChange = { nominalText = it },
@@ -275,6 +288,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                             CheckKind.MAINS -> "Transformer ratio, mains over secondary, e.g. 230/12"
                             CheckKind.MOTOR -> "Magnet poles, e.g. 14 (12N14P)"
                             CheckKind.COIL -> "Shunt and supply, e.g. 0.1/12"
+                            CheckKind.BATTERY -> "Load resistor and battery voltage, e.g. 2.2/3.7"
                             CheckKind.LIGHT -> "Dark level in volts (optional), if the covered sensor does not read 0 V"
                             else -> "Resistor (optional), e.g. 10k: gives C = τ/R"
                         },
@@ -337,6 +351,12 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                     demoSignal = m
                     e.command("DEMO:COIL $m")
                 }
+            }
+        }
+        if (demo && k == CheckKind.BATTERY) {
+            ChoiceRow("Demo 18650 cell", listOf("ON"), demoSignal ?: "", { "2.2 Ω load switched on and off" }, Palette.ok) { m ->
+                demoSignal = m
+                e.command("DEMO:BATTERY $m")
             }
         }
         if (demo && k == CheckKind.MOTOR) {
