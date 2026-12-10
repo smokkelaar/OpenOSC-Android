@@ -50,6 +50,8 @@ fun verdictColor(v: Verdict): Color = when (v) {
 private fun applyCheckSetup(e: ScopeEngine, s: CheckSetup) {
     e.setChannelEnabled(1, true)
     e.setCoupling(1, s.ac)
+    // One-channel checks: CH2 off halves the data per frame (faster over Bluetooth) and clears the plot.
+    if (!s.both) e.setChannelEnabled(2, false)
     if (s.auto) {
         e.autoSetup()
         return

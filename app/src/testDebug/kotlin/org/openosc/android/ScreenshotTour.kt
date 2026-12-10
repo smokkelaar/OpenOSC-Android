@@ -132,6 +132,8 @@ class ScreenshotTour {
         settle(2500)
         shot("04-scope-checks")
         compose.onNodeWithText("Close").performClick()
+        // One-channel checks turn CH2 off; the eye and the CAN bus are on CH2.
+        vm.engine.value?.setChannelEnabled(2, true)
         compose.onNodeWithText("Eye").performScrollTo().performClick()
         compose.onAllNodesWithText("CH2").onLast().performClick()
         settle(2500)
@@ -148,6 +150,7 @@ class ScreenshotTour {
         settle(1500)
         shot("06-scope-step")
         compose.onNodeWithText("Close").performClick()
+        vm.engine.value?.setChannelEnabled(2, true)
         // CAN on the demo's CH2: the decoder lane under the trace and the frame list.
         compose.onNodeWithText("Decode").performScrollTo().performClick()
         compose.onAllNodesWithText("CAN").onLast().performScrollTo().performClick()
