@@ -87,6 +87,10 @@ fun SpectrumView(
                 }
             }
             grid.pathEffect = null
+            // max hold first, dimmer, under the live (or averaged) trace
+            spectrum.hold?.let { hold ->
+                drawColumns(nc, hold, spectrum, w, h, logAxis, fMin, nyq, ::yOf, line, Palette.textDim.toArgb(), 1.2f * density)
+            }
             // trace: max per pixel column
             val cols = w.toInt().coerceAtLeast(1)
             val pts = FloatArray(cols * 4)
@@ -134,4 +138,45 @@ fun SpectrumView(
             }
         }
     }
+}
+
+/** One spectrum array as the max per pixel column, for the max-hold trace. */
+private fun drawColumns(
+    nc: android.graphics.Canvas,
+    dbv: FloatArray,
+    spectrum: Spectrum,
+    w: Float,
+    h: Float,
+    logAxis: Boolean,
+    fMin: Double,
+    nyq: Double,
+    yOf: (Double) -> Float,
+    line: Paint,
+    color: Int,
+    width: Float,
+) {
+    val cols = w.toInt().coerceAtLeast(1)
+    val pts = FloatArray(cols * 4)
+    var k = 0
+    var px = -1f
+    var py = 0f
+    var bin = 1
+    for (col in 0 until cols) {
+        val fEnd = if (logAxis) 10.0.pow(log10(fMin) + (col + 1).toDouble() / cols * (log10(nyq) - log10(fMin))) else nyq * (col + 1) / cols
+        val endBin = min(spectrum.bins - 1, (fEnd / spectrum.binHz).toInt())
+        if (endBin < bin) continue
+        var m = -400.0
+        for (b in bin..endBin) m = max(m, dbv[b].toDouble())
+        bin = endBin + 1
+        val x = col + 0.5f
+        val y = yOf(m).coerceIn(0f, h)
+        if (px >= 0 && k + 4 <= pts.size) {
+            pts[k++] = px; pts[k++] = py; pts[k++] = x; pts[k++] = y
+        }
+        px = x
+        py = y
+    }
+    line.color = color
+    line.strokeWidth = width
+    nc.drawLines(pts, 0, k, line)
 }

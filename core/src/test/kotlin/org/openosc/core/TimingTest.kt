@@ -1,0 +1,85 @@
+package org.openosc.core
+
+import org.openosc.core.analysis.Timing
+import kotlin.math.PI
+import kotlin.math.floor
+import kotlin.math.sin
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class TimingTest {
+    private val rnd = Random(5)
+    private val dt = 10e-9
+
+    /** 64K samples, 8-bit steps at 1 V/div and a little noise. */
+    private fun capture(n: Int = 65536, f: (Double) -> Double): FloatArray {
+        val lsb = 3.0 / 80
+        val t0 = rnd.nextDouble() * 1e-6
+        return FloatArray(n) { i ->
+            val v = f(t0 + i * dt) + 0.01 * rnd.nextDouble(-1.0, 1.0)
+            (Math.round(v / lsb) * lsb).toFloat()
+        }
+    }
+
+    @Test
+    fun spreadSpectrum() {
+        val r = assertNotNull(Timing.analyze(capture { Timing.demoClock("SSC", it) }, 0.0, dt))
+        assertEquals(997.5e3, r.frequency, 500.0)
+        val m = assertNotNull(r.main, r.summary)
+        assertEquals(31.5e3, m.frequency, 1e3)
+        assertEquals(0.5, r.deviationPct, 0.1)
+        assertTrue(r.summary.startsWith("Spread-spectrum clock"), r.summary)
+    }
+
+    @Test
+    fun periodicJitter() {
+        val r = assertNotNull(Timing.analyze(capture { Timing.demoClock("PJ", it) }, 0.0, dt))
+        assertEquals(1e6, r.frequency, 50.0)
+        val m = assertNotNull(r.main, r.summary)
+        assertEquals(200e3, m.frequency, 2e3)
+        assertEquals(5e-9, m.amplitude, 1e-9)
+        assertTrue(r.summary.startsWith("Periodic jitter at 200 kHz"), r.summary)
+    }
+
+    @Test
+    fun cleanAndRandom() {
+        val clean = assertNotNull(Timing.analyze(capture { Timing.demoClock("CLEAN", it) }, 0.0, dt))
+        assertNull(clean.main, clean.summary)
+        assertTrue(clean.summary.startsWith("Clean clock"), "${clean.summary} ${clean.tieRms} ${clean.floor}")
+        // 3 ns rms of random jitter on each edge.
+        val g = Random(11)
+        val offsets = DoubleArray(1000) { 0.003 * g.nextDouble(-1.0, 1.0) * 1.732 }
+        val random = assertNotNull(
+            Timing.analyze(
+                capture { t ->
+                    val c = floor(t * 1e6).toInt()
+                    var x = t * 1e6 - c - offsets[c]
+                    if (x < 0) x += 1.0
+                    3.3 * when {
+                        x < 0.02 -> x / 0.02
+                        x < 0.5 -> 1.0
+                        x < 0.52 -> 1 - (x - 0.5) / 0.02
+                        else -> 0.0
+                    }
+                },
+                0.0, dt,
+            ),
+        )
+        assertNull(random.main, random.summary)
+        assertEquals(3e-9, random.tieRms, 0.6e-9)
+        assertEquals(3e-9 * 1.414, random.periodRms, 0.8e-9)
+        assertTrue(random.summary.startsWith("Random jitter"), random.summary)
+    }
+
+    @Test
+    fun sineAndTooFewEdges() {
+        val r = assertNotNull(Timing.analyze(capture { sin(2 * PI * 123.4e3 * it) }, 0.0, dt))
+        assertEquals(123.4e3, r.frequency, 5.0)
+        assertNull(Timing.analyze(capture(2000) { sin(2 * PI * 1e5 * it) }, 0.0, dt))
+        assertNull(Timing.analyze(capture { 1.0 }, 0.0, dt))
+    }
+}

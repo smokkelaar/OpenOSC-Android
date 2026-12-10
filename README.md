@@ -21,9 +21,13 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   grid 4–16× finer, so fast edges get more detail than the ADC rate gives.
 - 19 measurements per channel on every sample (frequency, Vpp, RMS, duty, rise/fall,
   overshoot, …) plus CH1→CH2 delay and phase.
-- Math channel: A+B, A−B, A×B (power), A÷B, integrate, derive, invert.
-- FFT with five windows, harmonic markers, THD and SINAD, and a waterfall of the spectrum
-  over time (for drifting oscillators, spread-spectrum clocks, motor and fan noise).
+- Math channel: A+B, A−B, A×B (power), A÷B, integrate, derive, invert, and zero-phase
+  digital filters on the phone: low-pass, high-pass and a notch for 50/60 Hz hum, which
+  shift nothing in time, so a filtered edge stays where the raw one is.
+- FFT on every fetched sample (up to 64K points on a stopped record, where the meter itself
+  takes 2K) with five windows, harmonic markers, THD and SINAD, power averaging, max hold,
+  and a waterfall of the spectrum over time (for drifting oscillators, spread-spectrum
+  clocks, motor and fan noise).
 - Protocol decoding of UART (with automatic baud-rate detection), I²C, SPI, 1-Wire and NEC
   infrared remotes, drawn as a lane under the trace.
 - CAN (classic, 11- and 29-bit identifiers) with the bit rate detected, bit stuffing
@@ -33,17 +37,21 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Trigger types: edge, pulse width, runt, rise/fall time and video (PAL/NTSC, field or line).
 - Search and navigate a stopped record: every rising or falling edge, positive or negative
   pulse, runt or gap, optionally wider or narrower than a limit, with the min, mean and max
-  width; tap a match (or step with the arrows) and the zoomed view jumps there.
+  width; tap a match (or step with the arrows) and the zoomed view jumps there. The list
+  exports as CSV.
+- Saved setups on the phone: channels, time base, trigger and sweep under a name, recalled
+  with one tap.
 - History: the last 100 frames stay on the phone, so you can slide back after a glitch.
 - Mask test against REF: every frame is checked, with a beep and a stop on the first failure.
 - Odd-frame hunter, no reference needed: it learns what normal frames look like (levels,
   timing and the trace's shape, with robust statistics) and keeps every frame that differs,
   with what stood out and by how much. For intermittent faults: a glitch once a minute, a
   supply that dips now and then. A lasting change is learned as the new normal.
-- Follow one measurement over time (trend with min/max/mean/σ), with low and high limits:
+- Follow one measurement over time (trend with min/max/mean/σ and a histogram for jitter or
+  noise), with low and high limits:
   every frame outside them is counted with the worst value, with a beep and vibration, and
   optionally the scope stops on the first one (a supply that sags once an hour, a clock that
-  drifts).
+  drifts). The trend exports as CSV with the phone's clock.
 - XY mode, single-phase power analysis (P, S, Q, power factor, phase) with current-clamp ratios.
 - Eye diagram of serial signals: two-bit slices on a clock recovered from the edges, with
   persistence, eye height and width and the edge jitter.
@@ -74,6 +82,11 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - I²C bus health on SCL or SDA: the rise time (30–70 %) against Standard, Fast and Fast-mode
   Plus, the fall time and the low level; with the pull-up entered, the bus capacitance and
   the range of pull-ups that work for each mode.
+- Power-up of one or two supply rails from a single capture as the board is switched on:
+  the 10–90 % rise time, whether the rise is monotonic (a dip halfway up, from a load that
+  starts too early, resets or confuses chips), the overshoot, the time to settle within 2 %,
+  a rail that had not discharged before the start (no power-on reset), the levels against the
+  nominal ones, and the order and delay between the two rails.
 - Light flicker from a photodiode or a small solar cell: the flicker frequency, percent
   flicker and flicker index, the IEEE 1789 risk zone (no effect, low or high risk) and the
   stroboscopic visibility measure (SVM, the EU ecodesign limit is 0.4). Finds the LED lamp
@@ -161,7 +174,7 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 
 **Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
 files, settings, parts on the component tester, and a filter, a woofer and other parts for
-the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, an I²C clock with weak or strong pull-ups, a car battery, injectors and lambda sensors for the car checks, and a UART,
+the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, an I²C clock with weak or strong pull-ups, a board switching on its 3.3 and 1.8 V rails, a car battery, injectors and lambda sensors for the car checks, and a UART,
 CAN or LIN bus on CH2 for the decoders), so the whole app can be tried without a meter.
 
 ## Connecting

@@ -28,6 +28,8 @@ data class CheckSetup(
     val offset: Double? = null,
     /** Normal sweep: only triggered frames (for pulses that come rarely, such as an injector at idle). */
     val normal: Boolean = false,
+    /** CH2 too, with the same scale and offset (two supply rails). */
+    val both: Boolean = false,
 )
 
 enum class CheckKind(val title: String, val hint: String, val car: Boolean = false) {
@@ -73,6 +75,10 @@ enum class CheckKind(val title: String, val hint: String, val car: Boolean = fal
         "Cable length (TDR)",
         "The generator's square through a 50 Ω resistor into the cable; CH1 on the cable's input. The echo from the far end gives its length and whether it is open or shorted; the length is averaged over frames, and ETS (Display) gives finer steps.",
     ),
+    POWERUP(
+        "Power-up of supply rails",
+        "CH1 on the first rail and CH2 on a second one (optional), both grounds on the board's ground, then switch the board on: the capture starts as CH1 rises. Enter the rail voltages, e.g. 3.3/1.8, to check the levels too.",
+    ),
     STEP(
         "RC step response",
         "CH1 on the capacitor of an RC (or a circuit's output) while a square wave drives it, such as the generator's. Enter R to get C (or L for an RL).",
@@ -93,7 +99,7 @@ enum class LogicFamily(val label: String, val supply: Double, val vohMin: Double
 object Checks {
     private fun fmt(v: Double?, unit: String, digits: Int = 3) = Units.format(v, unit, digits)
 
-    fun setup(kind: CheckKind, nominal: Double?, family: LogicFamily): CheckSetup = when (kind) {
+    fun setup(kind: CheckKind, nominal: Double?, family: LogicFamily, rails: List<Double?> = emptyList()): CheckSetup = when (kind) {
         CheckKind.RIPPLE -> {
             // Ripple is usually 0.1–5 % of the output: start at about 1 % per division.
             val vdiv = ceil125(((nominal ?: 12.0) * 0.01).coerceAtLeast(0.01))
@@ -126,6 +132,16 @@ object Checks {
             ac = false, voltsPerDiv = 2.0, secondsPerDiv = 0.2, triggerLevel = 11.0, triggerRising = false,
             single = true, triggerPositionPercent = 10.0, offset = -8.0,
         )
+        // 0 V three divisions down and room for the highest rail with 30 % overshoot; 10 ms on screen.
+        CheckKind.POWERUP -> {
+            val top = rails.filterNotNull().maxOrNull() ?: 5.0
+            val vdiv = ceil125(top * 1.3 / 7)
+            val first = rails.firstOrNull() ?: 3.3
+            CheckSetup(
+                ac = false, voltsPerDiv = vdiv, secondsPerDiv = 1e-3, triggerLevel = (0.3 * first).coerceAtLeast(vdiv * 0.2),
+                single = true, triggerPositionPercent = 10.0, both = true,
+            )
+        }
         CheckKind.BOUNCE -> CheckSetup(
             ac = false, voltsPerDiv = ceil125(family.supply / 4), secondsPerDiv = 1e-3, triggerLevel = family.supply / 2,
             triggerRising = false, single = true, triggerPositionPercent = 10.0,

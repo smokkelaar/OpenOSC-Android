@@ -595,7 +595,25 @@ private fun MathPanel(vm: AppViewModel, mathAuto: Double, onClose: () -> Unit) {
     val view by vm.view.collectAsState()
     Panel("Math (computed on the phone)", onClose) {
         ChoiceRow(null, listOf<MathOperation?>(null) + MathOperation.entries, processing.math, { it?.label ?: "Off" }, Palette.math) { op ->
-            vm.updateProcessing { it.copy(math = op) }
+            vm.updateProcessing {
+                // A notch starts on the mains; the other filters keep their corner.
+                if (op == MathOperation.NOTCH && it.filterHz !in listOf(50.0, 60.0)) it.copy(math = op, filterHz = 50.0) else it.copy(math = op)
+            }
+        }
+        if (processing.math?.isFilter == true) {
+            val options = if (processing.math == MathOperation.NOTCH) {
+                listOf(50.0, 60.0, 100.0, 120.0, 400.0)
+            } else {
+                listOf(10.0, 50.0, 100.0, 300.0, 1e3, 3e3, 10e3, 30e3, 100e3, 300e3, 1e6, 3e6)
+            }
+            ChoiceRow(
+                if (processing.math == MathOperation.NOTCH) "Notch frequency" else "Corner frequency",
+                options, processing.filterHz, { Units.format(it, "Hz", 2) }, Palette.math,
+            ) { f -> vm.updateProcessing { it.copy(filterHz = f) } }
+            Text(
+                "Runs forward and backward over the record, so it shifts nothing in time. Above 45 % of the sample rate the trace passes unchanged.",
+                color = Palette.textDim, fontSize = 12.sp,
+            )
         }
         val sc = if (view.mathScale > 0) view.mathScale else mathAuto
         Stepper("Scale", Units.format(sc, "") + "/div" + if (view.mathScale <= 0) " auto" else "", Palette.math, {
@@ -620,6 +638,12 @@ private fun FftPanel(vm: AppViewModel, logAxis: Boolean, onLog: (Boolean) -> Uni
         ChoiceRow("Window", FftWindow.entries.toList(), processing.fftWindow, { it.label }) { w -> vm.updateProcessing { it.copy(fftWindow = w) } }
         SwitchRow("Logarithmic frequency axis", logAxis, onLog)
         SwitchRow("Waterfall: the spectrum over time", waterfall, onWaterfall)
+        ChoiceRow("Average (in power)", listOf(1, 4, 16, 64), processing.fftAverage, { if (it == 1) "Off" else "$it" }) { n ->
+            vm.updateProcessing { it.copy(fftAverage = n) }
+        }
+        SwitchRow("Max hold (grey): keeps the highest level of each frequency", processing.fftMaxHold) { on ->
+            vm.updateProcessing { it.copy(fftMaxHold = on) }
+        }
         Text("Uses every fetched sample (up to the resolution set under Display), not the meter's 2K-point FFT. Flat top gives the most accurate levels.", color = Palette.textDim, fontSize = 12.sp)
     }
 }
@@ -844,6 +868,9 @@ private fun MeasurePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Un
     val trend by vm.trend.collectAsState()
     val limits by vm.trendLimits.collectAsState()
     val limitStats by vm.limitStats.collectAsState()
+    var histogram by remember { mutableStateOf(false) }
+    var saveNote by remember { mutableStateOf<String?>(null) }
+    val saveCsv = rememberSaveFile("text/csv") { saveNote = it }
     Panel("Measurements (all samples, on the phone)", onClose) {
         SwitchRow("Show on the plot", view.showMeasurements) { v -> vm.updateView { it.copy(showMeasurements = v) } }
         SectionTitle("Follow one measurement over time")
@@ -866,6 +893,17 @@ private fun MeasurePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Un
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
                 )
+                SwitchRow("Histogram (jitter, noise, two states)", histogram) { histogram = it }
+                if (histogram) TrendHistogram(vals, t.measurement.unit, Modifier.fillMaxWidth().height(90.dp))
+                ActionButton("Export CSV") {
+                    val head = "time_iso,seconds,${chName(t.channel)}_${t.measurement.name.lowercase()}_${t.measurement.unit.ifEmpty { "value" }}\n"
+                    val start = trend.first().first
+                    val body = trend.joinToString("\n") { (ms, v) ->
+                        "${java.time.Instant.ofEpochMilli(ms)},${"%.3f".format(java.util.Locale.ROOT, (ms - start) / 1000.0)},$v"
+                    }
+                    saveCsv("openosc-trend-${stamp()}.csv", (head + body + "\n").toByteArray())
+                }
+                saveNote?.let { Text(it, color = Palette.textDim, fontSize = 11.sp) }
             } else {
                 Text("Collecting…", color = Palette.textDim, fontSize = 12.sp)
             }
@@ -887,6 +925,46 @@ private fun MeasurePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Un
                     Text("${m.label} ${Units.format(set[m], m.unit, 4)}   ", color = Palette.channel(ch), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                 }
             }
+        }
+    }
+}
+
+/** Named setups on the phone: save the instrument's channels, time base and trigger, recall with one tap. */
+@Composable
+private fun SetupsSection(vm: AppViewModel) {
+    val setups by vm.setups.collectAsState()
+    var name by remember { mutableStateOf("") }
+    SectionTitle("Saved setups")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            label = { Text("Name, e.g. CAN on the car") },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        ActionButton("Save") {
+            if (vm.saveSetup(name)) name = ""
+        }
+    }
+    if (setups.isEmpty()) {
+        Text("Channels, time base, trigger and sweep, kept on the phone.", color = Palette.textDim, fontSize = 12.sp)
+    }
+    for (s in setups) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(s.name, color = Palette.text, fontSize = 14.sp)
+                Text(
+                    "${Units.format(s.settings.timeScale, "s", 3)}/div  CH1 ${Units.format(s.settings.channel(1).scale, "V", 2)}" +
+                        (if (s.settings.channel(2).enabled) "  CH2 ${Units.format(s.settings.channel(2).scale, "V", 2)}" else "") +
+                        "  ${s.settings.triggerMode} CH${s.settings.triggerSource}",
+                    color = Palette.textDim, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
+                )
+            }
+            SmallButton("Recall") { vm.recallSetup(s) }
+            Spacer(Modifier.width(4.dp))
+            SmallButton("✕") { vm.deleteSetup(s.name) }
         }
     }
 }
@@ -924,6 +1002,7 @@ private fun DisplayPanel(vm: AppViewModel, onClose: () -> Unit) {
         SectionTitle("Floating window")
         SwitchRow("Float when leaving the app (keep the trace or reading over a datasheet)", autoFloat) { vm.setAutoFloat(it) }
         ActionButton("Float now") { vm.requestPip(AppViewModel.PipContent.SCOPE) }
+        SetupsSection(vm)
         SectionTitle("Reference waveform")
         FlowRow {
             ActionButton("Capture REF") { vm.captureReference() }

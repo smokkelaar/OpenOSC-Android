@@ -232,3 +232,40 @@ fun TrendChart(points: List<Pair<Long, Double>>, unit: String, modifier: Modifie
     }
 }
 
+
+/**
+ * The spread of a followed value as a histogram, with the mean and ±σ marked: jitter of a
+ * period, the noise on a level, or two clusters where a signal switches between two states.
+ */
+@Composable
+fun TrendHistogram(values: List<Double>, unit: String, modifier: Modifier = Modifier, bins: Int = 40) {
+    if (values.size < 2) return
+    val lo = values.min()
+    val hi = values.max()
+    val span = (hi - lo).takeIf { it > 0 } ?: maxOf(kotlin.math.abs(hi) * 1e-6, 1e-12)
+    val counts = IntArray(bins)
+    for (v in values) counts[((v - lo) / span * bins).toInt().coerceIn(0, bins - 1)]++
+    val top = counts.max().coerceAtLeast(1)
+    val mean = values.average()
+    val sd = kotlin.math.sqrt(values.sumOf { (it - mean) * (it - mean) } / (values.size - 1))
+    Box(modifier.background(Palette.surface, RoundedCornerShape(10.dp)).padding(6.dp)) {
+        Canvas(Modifier.fillMaxSize()) {
+            val bw = size.width / bins
+            for (i in 0 until bins) {
+                val hgt = counts[i].toFloat() / top * size.height
+                drawRect(Palette.accent, Offset(i * bw + 1f, size.height - hgt), androidx.compose.ui.geometry.Size(bw - 2f, hgt))
+            }
+            fun x(v: Double) = ((v - lo) / span * size.width).toFloat()
+            drawLine(Palette.ok, Offset(x(mean), 0f), Offset(x(mean), size.height), strokeWidth = 2.dp.toPx())
+            for (s in listOf(mean - sd, mean + sd)) {
+                drawLine(
+                    Palette.warn, Offset(x(s), 0f), Offset(x(s), size.height), strokeWidth = 1.dp.toPx(),
+                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())),
+                )
+            }
+        }
+        Text(Units.format(lo, unit, 5), color = Palette.textDim, fontSize = 10.sp, modifier = Modifier.align(Alignment.BottomStart))
+        Text(Units.format(hi, unit, 5), color = Palette.textDim, fontSize = 10.sp, modifier = Modifier.align(Alignment.BottomEnd))
+        Text("${values.size} values, ±σ dashed", color = Palette.textDim, fontSize = 10.sp, modifier = Modifier.align(Alignment.TopEnd))
+    }
+}
