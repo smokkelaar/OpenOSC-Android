@@ -19,12 +19,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -44,6 +48,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.openosc.android.AppViewModel
@@ -109,7 +114,7 @@ fun BodeScreen(vm: AppViewModel) {
         if (control) {
             FlowRow {
                 ActionButton("Open") { b.action("OPEN") }
-                ActionButton("Run", Palette.ok) { b.action("RUN") }
+                ActionButton("Run", Palette.ok) { b.run() }
                 ActionButton("Stop", Palette.bad) { b.action("STOP") }
                 ActionButton("Close") { b.action("EXIT") }
             }
@@ -129,7 +134,10 @@ fun BodeScreen(vm: AppViewModel) {
         if (control && setup.isNotEmpty()) {
             SectionTitle("Sweep setup (on the meter)")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (row in setup) SetupDropdown(row) { b.setRow(row.key, it) }
+                for (row in setup) {
+                    if (row.number != null) SetupNumber(row) { b.setNumber(row.key, it) }
+                    else SetupDropdown(row) { b.setRow(row.key, it) }
+                }
             }
             if (status?.running == true) Text("Stop the sweep to change the setup.", color = Palette.textDim, fontSize = 12.sp)
         }
@@ -162,6 +170,44 @@ private fun SetupDropdown(row: BodeSetupRow, onSelect: (Int) -> Unit) {
                 })
             }
         }
+    }
+}
+
+/** A number row of the setup (the Custom drive's DAC codes), typed in a dialog within the row's range. */
+@Composable
+private fun SetupNumber(row: BodeSetupRow, onSet: (Int) -> Unit) {
+    var editing by remember { mutableStateOf(false) }
+    var text by remember(row.number) { mutableStateOf(row.number?.toString() ?: "") }
+    OutlinedButton(onClick = { editing = true }) {
+        Column {
+            Text(row.label, fontSize = 10.sp, color = Palette.textDim)
+            Text(row.number?.toString() ?: "—", fontSize = 13.sp)
+        }
+    }
+    if (editing) {
+        val value = text.trim().toIntOrNull()
+        val ok = value != null && value in row.min..row.max
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text(row.label) },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.filter(Char::isDigit).take(4) },
+                    label = { Text("${row.min} to ${row.max}") },
+                    singleLine = true,
+                    isError = !ok,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = ok, onClick = {
+                    editing = false
+                    if (value != null) onSet(value)
+                }) { Text("Set") }
+            },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } },
+        )
     }
 }
 

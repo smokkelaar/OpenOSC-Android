@@ -29,8 +29,19 @@ data class BodeStatus(val state: String, val points: Int, val measured: Int, val
 
 data class BodeData(val status: BodeStatus, val points: List<BodePoint>)
 
-/** One row of the instrument's Bode setup (BODE:CONT). */
-data class BodeSetupRow(val key: String, val label: String, val options: List<String>, val index: Int)
+/**
+ * One row of the instrument's Bode setup (BODE:CONT): a choice of [options] with [index] in force, or
+ * a number (the Custom drive's DAC codes) with [number] in force, taken within [min]..[max].
+ */
+data class BodeSetupRow(
+    val key: String,
+    val label: String,
+    val options: List<String>,
+    val index: Int,
+    val number: Int? = null,
+    val min: Int = 0,
+    val max: Int = 0,
+)
 
 object BodeParser {
     /** The gain is valid when none of these flag bits is set. */
@@ -258,9 +269,23 @@ class BodeControl(private val session: ScpiSession, private val scope: Coroutine
     fun action(name: String) {
         orders.submit {
             val errs = session.commandResult("BODE:ACT $name")
-            _message.value = errs.firstOrNull()?.let { "BODE:ACT $name: $it" }
+            _message.value = errs.firstOrNull()?.let { explain("BODE:ACT $name", it) }
             // The rows are served while the panel is open and no sweep runs; a run does not change them.
             if (name == "OPEN") loadSetupNow()
+        }
+    }
+
+    /** Opens the meter's Bode panel when it is not open yet, then starts a sweep. */
+    fun run() {
+        orders.submit {
+            val open = session.commandResult("BODE:ACT OPEN")
+            if (open.isNotEmpty()) {
+                _message.value = explain("BODE:ACT OPEN", open.first())
+                return@submit
+            }
+            if (_setup.value.isEmpty()) loadSetupNow()
+            val errs = session.commandResult("BODE:ACT RUN")
+            _message.value = errs.firstOrNull()?.let { explain("BODE:ACT RUN", it) }
         }
     }
 
@@ -268,8 +293,18 @@ class BodeControl(private val session: ScpiSession, private val scope: Coroutine
         _setup.value = _setup.value.map { if (it.key == key) it.copy(index = index) else it }
         orders.submit {
             val errs = session.commandResult("BODE:CONT $key,$index")
-            _message.value = errs.firstOrNull()?.let { "BODE:CONT $key: $it" }
+            _message.value = errs.firstOrNull()?.let { explain("BODE:CONT $key", it) }
             loadSetupNow() // a drive level changes the frequencies on offer
+        }
+    }
+
+    /** The Custom drive's DAC codes (LOWCODE, HIGHCODE: 0..4095, the low below the high). */
+    fun setNumber(key: String, value: Int) {
+        _setup.value = _setup.value.map { if (it.key == key) it.copy(number = value) else it }
+        orders.submit {
+            val errs = session.commandResult("BODE:CONT $key,$value")
+            _message.value = errs.firstOrNull()?.let { explain("BODE:CONT $key", it) }
+            loadSetupNow()
         }
     }
 
@@ -306,10 +341,45 @@ class BodeControl(private val session: ScpiSession, private val scope: Coroutine
             val index = Lists.choice(session.query("BODE:CONT? $key"))?.first ?: -1
             if (options.isNotEmpty()) rows += BodeSetupRow(key, label, options, index)
         }
+        // The Custom drive (the ZT703S's fifth) adds its DAC codes; the meter serves them for it only.
+        val drive = rows.firstOrNull { it.key == "DRIVE" }
+        if (drive != null && drive.options.size == CUSTOM_DRIVE + 1 && drive.index == CUSTOM_DRIVE) {
+            val low = session.query("BODE:CONT? LOWCODE")?.trim()?.toIntOrNull()
+            val high = session.query("BODE:CONT? HIGHCODE")?.trim()?.toIntOrNull()
+            if (low != null && high != null) {
+                rows += BodeSetupRow("LOWCODE", "Custom low code", emptyList(), -1, low, 0, high - 1)
+                rows += BodeSetupRow("HIGHCODE", "Custom high code", emptyList(), -1, high, low + 1, CODE_MAX)
+            }
+        }
         return rows
     }
 
     companion object {
+        /** The DRIVE row's Custom choice (ZT703S: GEN, Dedicated, Low, High, Custom). */
+        const val CUSTOM_DRIVE = 4
+        const val CODE_MAX = 4095
+
+        /** A refusal of a Bode command in words, with the meter's error after it. */
+        fun explain(command: String, error: String): String {
+            val code = error.substringBefore(',').trim().toIntOrNull()
+            val action = command.substringAfter("BODE:ACT ", "")
+            val why = when {
+                code == -221 && action == "OPEN" ->
+                    "The meter opens Bode only in scope mode, running (not on HOLD), with CH1 and CH2 both on and no AutoSetup busy"
+                code == -221 && action == "RUN" ->
+                    "The meter did not start the sweep: Bode must be open, the stop above the start, and the generator idle"
+                code == -221 && action == "STOP" -> "No sweep is running"
+                code == -221 && action == "SETUP" -> "Stop the sweep first"
+                code == -221 && action == "SAVECSV" -> "There is no finished sweep to save, or the meter has no card"
+                code == -221 && (action == "PLOT" || action == "RESULTS") -> "There is no sweep to show yet"
+                code == -221 -> "The meter takes the setup only while Bode is open and no sweep runs"
+                code == -222 -> "That value is outside what the meter takes for this row"
+                code == -224 -> "This firmware does not know that Bode command"
+                else -> "The meter refused it"
+            }
+            return "$why ($command: $error)."
+        }
+
         val ROWS = listOf(
             "START" to "Start",
             "STOP" to "Stop",

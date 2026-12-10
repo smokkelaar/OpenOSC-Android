@@ -417,4 +417,57 @@ class FirmwareEmulatorTest : EmulatorHarness("OPENOSC_EMULATOR", "openosc.emulat
         bode.stop()
         engine.stop()
     }
+    /** Run opens the panel itself; a refusal says why in words; the Custom drive's codes are set as numbers. */
+    @Test
+    fun bodeRunOpensThePanelAndTakesCustomCodes() = runBlocking {
+        control("CH1 GEN")
+        control("CH2 GEN HP 100")
+        val s = tracedSession()
+        val engine = ScopeEngine(s, scope)
+        engine.start()
+        expect("a frame", 5000) { engine.frame.first { it != null } }
+        val bode = org.openosc.core.bode.BodeControl(s, scope)
+        bode.start(200)
+
+        engine.stopAcquisition() // HOLD: the meter does not open Bode over a held record.
+        expect("held", 5000) { engine.status.first { it?.stopped == true } }
+        bode.run()
+        val refused = expect("the refusal", 5000) { bode.message.first { it != null } }!!
+        assertTrue(refused.contains("not on HOLD") && refused.contains("-221"), refused)
+        assertEquals("IDLE", s.query("BODE:STAT?")!!.substringBefore(','))
+        engine.run()
+        expect("running", 5000) { engine.status.first { it?.stopped == false } }
+
+        bode.action("OPEN")
+        expect("the setup rows", 8000) { bode.setup.first { r -> r.any { it.key == "DRIVE" } } }
+        bode.setRow("DRIVE", org.openosc.core.bode.BodeControl.CUSTOM_DRIVE)
+        val codes = expect("the custom codes", 5000) { bode.setup.first { r -> r.any { it.key == "HIGHCODE" } } }
+        assertEquals(0, codes.first { it.key == "LOWCODE" }.number)
+        assertEquals(1600, codes.first { it.key == "HIGHCODE" }.number) // BodePreferences' default: the Low level's span.
+        bode.setNumber("HIGHCODE", 3000)
+        // Read back: the low code's range follows the high one.
+        expect("the high code", 5000) { bode.setup.first { r -> r.any { it.key == "LOWCODE" && it.max == 2999 } } }
+        assertEquals(3000, bode.setup.value.first { it.key == "HIGHCODE" }.number)
+        bode.setNumber("LOWCODE", 3500) // Above the high code: the meter refuses it.
+        val outside = expect("the refusal", 5000) { bode.message.first { it?.contains("-222") == true } }!!
+        assertTrue(outside.startsWith("That value is outside"), outside)
+        expect("the low code kept", 5000) { bode.setup.first { r -> r.any { it.key == "LOWCODE" && it.number == 0 } } }
+        bode.setNumber("LOWCODE", 1000)
+        bode.setRow("START", 9) // 1 kHz
+        bode.setRow("STOP", 12) // 10 kHz
+        bode.setRow("DENSITY", 0)
+        expect("1 kHz to 10 kHz", 5000) { while (s.query("BODE:CONT? STOP") != "12,\"10kHz\"") delay(50) }
+        bode.run()
+        val done = expect("the sweep", 30000) { bode.status.first { it != null && it.state == "DONE" } }!!
+        assertEquals(6, done.points)
+        val data = expect("all points", 5000) { bode.data.first { it != null && it.points.size == 6 } }!!
+        // A 100 Hz high pass passes 1 kHz to 10 kHz: within 0.05 dB of flat, phase falling from +5.7°.
+        assertTrue(data.points.all { kotlin.math.abs(it.gainDb!!) < 0.1 }, "gains ${data.points.map { it.gainDb }}")
+        assertEquals(5.7, data.points.first().phaseDeg!!, 1.0)
+        assertTrue(bode.message.value == null || !bode.message.value!!.contains("RUN"), "${bode.message.value}")
+        assertEquals("CUSTOM", s.query("BODE:CONT? DRIVE")!!.substringAfter('"').trimEnd('"').uppercase())
+        bode.action("EXIT")
+        bode.stop()
+        engine.stop()
+    }
 }
