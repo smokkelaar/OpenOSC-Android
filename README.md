@@ -89,6 +89,10 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   frequency response with the woofer's F3, next to its impedance curve.
 
 **Tools**
+- Guided test procedures: test points with limits as plain text (`METER VDC 4.75 5.25 | 5 V
+  rail at TP1`, `SCOPE CH1 FREQ 7.9M 8.1M | Crystal`, `CHECK | LED lights`). The phone reads
+  each step aloud, switches the meter, locks in the reading once it is steady, says pass or
+  fail and moves on; volume keys answer or skip. Results export as CSV.
 - Screenshot of the meter's screen, saved as PNG.
 - File browser for the meter's screenshots, logs, waveform captures, decoder logs and Bode
   results: view, save to the phone (captures are unpacked), delete, or show a capture on the

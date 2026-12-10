@@ -62,6 +62,7 @@ fun ToolsScreen(vm: AppViewModel) {
     Column(Modifier.fillMaxSize().background(Palette.background).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ScreenHeader("Tools", vm)
         DeviceCard(vm)
+        TestProcedureCard(vm)
         HelpCard()
         ScreenshotCard(vm)
         FilesCard(vm)

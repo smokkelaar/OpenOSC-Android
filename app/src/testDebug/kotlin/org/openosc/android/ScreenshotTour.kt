@@ -197,5 +197,11 @@ class ScreenshotTour {
         compose.onNodeWithText("SCPI console").performScrollTo()
         settle(500)
         shot("42-tools-console")
+        // A guided test procedure on the demo: the first step (5 V rail) reads the demo DMM.
+        compose.onNodeWithText("Test procedure").performScrollTo()
+        compose.onNodeWithText("Start").performScrollTo().performClick()
+        settle(4000)
+        compose.onNodeWithTag("test-step").performScrollTo()
+        shot("43-test-procedure")
     }
 }

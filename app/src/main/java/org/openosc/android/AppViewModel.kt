@@ -37,6 +37,11 @@ import org.openosc.core.analysis.ProcessingOptions
 import org.openosc.core.bode.BodeControl
 import org.openosc.core.bode.PhoneSweep
 import org.openosc.core.scope.Units
+import org.openosc.core.dmm.Speech
+import org.openosc.core.testplan.StepKind
+import org.openosc.core.testplan.StepResult
+import org.openosc.core.testplan.TestPlanText
+import org.openosc.core.testplan.TestRun
 import org.openosc.core.demo.DemoInstrument
 import org.openosc.core.dmm.MeterControl
 import org.openosc.core.dsp.FftWindow
@@ -116,6 +121,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val bode: StateFlow<BodeControl?> = _bode
     private val _phoneSweep = MutableStateFlow<PhoneSweep?>(null)
     val phoneSweep: StateFlow<PhoneSweep?> = _phoneSweep
+
+    /** A guided test procedure in progress; [version] changes with every step so the UI follows. */
+    class TestRunView(val run: TestRun, val version: Int)
+    val testPlanText = MutableStateFlow(prefs.getString("testPlan", null) ?: TestPlanText.EXAMPLE)
+    private val _testRun = MutableStateFlow<TestRunView?>(null)
+    val testRun: StateFlow<TestRunView?> = _testRun
+    private var testJob: Job? = null
     private val _files = MutableStateFlow<FileStore?>(null)
     val files: StateFlow<FileStore?> = _files
 
@@ -217,6 +229,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun afterFrame(f: Frame, p: ProcessedFrame) {
         if (f.kind == FrameKind.RECORD || f.seq == lastSeq) return
         lastSeq = f.seq
+        _testRun.value?.run?.let { run -> run.offerScope(p.measurements)?.let { onTestResult(run, it) } }
         history.addLast(f)
         while (history.size > HISTORY_FRAMES) history.removeFirst()
         historySize.value = history.size
@@ -573,14 +586,94 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             "METER" -> if (up) assistant.toggleHold() else assistant.captureNow()
+            // A running test procedure: up answers yes (or skips a measured step), down answers no (or goes back).
+            "TOOLS" -> {
+                val run = _testRun.value?.run?.takeIf { !it.done } ?: return false
+                if (run.current?.kind == StepKind.CHECK) testAnswer(up) else if (up) testSkip() else testBack()
+            }
             else -> return false
         }
         return true
     }
 
+    // ------------------------------------------------------------------ guided test procedure
+
+    fun setTestPlanText(text: String) {
+        testPlanText.value = text
+        prefs.edit().putString("testPlan", text).apply()
+    }
+
+    /** Starts the plan in [testPlanText]; returns the lines it could not read. */
+    fun startTest(): List<String> {
+        val parsed = TestPlanText.parse(testPlanText.value)
+        if (parsed.plan.steps.isEmpty()) return parsed.errors.ifEmpty { listOf("The plan has no steps.") }
+        val run = TestRun(parsed.plan)
+        _testRun.value = TestRunView(run, 0)
+        testJob?.cancel()
+        testJob = viewModelScope.launch {
+            _meter.flatMapLatest { it?.reading ?: flowOf(null) }.collect { r ->
+                if (r != null && _testRun.value?.run === run) run.offerMeter(r.function, r.value, r.overload)?.let { onTestResult(run, it) }
+            }
+        }
+        meterNeeded(false)
+        announceStep(run)
+        return parsed.errors
+    }
+
+    fun stopTest() {
+        testJob?.cancel()
+        testJob = null
+        _testRun.value = null
+        meterNeeded(false)
+    }
+
+    fun testAnswer(pass: Boolean) = testAction { it.answer(pass)?.let { r -> assistant.cue(r.pass) } }
+
+    fun testSkip() = testAction { it.skip() }
+
+    fun testBack() = testAction { it.back() }
+
+    private fun testAction(action: (TestRun) -> Unit) {
+        val v = _testRun.value ?: return
+        action(v.run)
+        _testRun.value = TestRunView(v.run, v.version + 1)
+        announceStep(v.run)
+    }
+
+    private fun onTestResult(run: TestRun, r: StepResult) {
+        assistant.cue(r.pass)
+        val v = _testRun.value ?: return
+        _testRun.value = TestRunView(run, v.version + 1)
+        val s = run.plan.steps[r.index]
+        val value = r.value?.let { Speech.number(it, s.unit) } ?: ""
+        assistant.say((if (r.pass == true) "pass" else "fail") + " $value")
+        // Let the verdict be heard before the next prompt.
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(1200)
+            if (_testRun.value?.run === run) announceStep(run)
+        }
+    }
+
+    private fun announceStep(run: TestRun) {
+        val s = run.current
+        if (s == null) {
+            assistant.say("Test finished. ${run.passed} passed, ${run.failed} failed")
+            meterNeeded(false)
+            return
+        }
+        if (s.kind == StepKind.METER && s.function != null && _meter.value?.reading?.value?.function != s.function) {
+            _meter.value?.select(s.function!!)
+        }
+        assistant.say("Step ${run.index + 1}. ${s.name}")
+    }
+
+    private val testNeedsMeter: Boolean
+        get() = _testRun.value?.run?.let { r -> !r.done && r.plan.steps.drop(r.index).any { it.kind == StepKind.METER } } == true
+
     /** What a long-running measurement is doing, for the foreground notification; null when none runs. */
     private fun longMeasurementStatus(): String? {
         if (connection.value !is Connection.Connected) return null
+        _testRun.value?.run?.takeIf { !it.done }?.let { r -> return "Test procedure: step ${r.index + 1} of ${r.plan.steps.size} · ${r.current?.name}" }
         val sweep = _phoneSweep.value?.state?.value
         if (sweep?.running == true) {
             return "Sweep: point ${sweep.step} of ${sweep.total}" + (sweep.currentHz?.let { " at ${Units.format(it, "Hz", 3)}" } ?: "")
@@ -606,7 +699,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun meterNeeded(screenVisible: Boolean) {
         val m = _meter.value ?: return
         val floating = pip.value && pipContent.value == PipContent.METER
-        if (screenVisible || floating || view.value.meterOverlay || assistant.options.value.logging || assistant.dischargeRunning) m.start() else m.stop()
+        if (screenVisible || floating || view.value.meterOverlay || assistant.options.value.logging || assistant.dischargeRunning || testNeedsMeter) m.start() else m.stop()
     }
 
     override fun onCleared() {

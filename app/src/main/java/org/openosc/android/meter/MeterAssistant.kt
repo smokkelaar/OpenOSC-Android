@@ -245,6 +245,24 @@ class MeterAssistant(private val context: Context, private val scope: CoroutineS
         }
     }
 
+    /** Speaks [text] now, for guided procedures. */
+    fun say(text: String) = speak(text, flush = true)
+
+    /** A pass (short ack and tick) or fail (long nack and buzz) cue; null for a neutral pip. */
+    fun cue(pass: Boolean?) {
+        when (pass) {
+            true -> {
+                beep(ToneGenerator.TONE_PROP_ACK, 120)
+                buzz(40)
+            }
+            false -> {
+                beep(ToneGenerator.TONE_PROP_NACK, 300)
+                buzz(200)
+            }
+            null -> beep(ToneGenerator.TONE_CDMA_PIP, 120)
+        }
+    }
+
     /** A short alarm (beep and vibration), for the scope's mask test. */
     fun alert() {
         beep(ToneGenerator.TONE_PROP_NACK, 300)

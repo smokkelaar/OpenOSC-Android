@@ -58,6 +58,8 @@ class StableDetector(
     private val window: Int = 4,
     private val relTol: Double = 0.002,
     private val absFloor: Double = 1e-9,
+    /** Readings this close to zero count as lifted probes, not as a measurement. */
+    private val zeroFloor: Double = absFloor,
 ) {
     private val recent = ArrayDeque<Double>()
     private var captured: Double? = null
@@ -67,6 +69,13 @@ class StableDetector(
         recent.clear()
         captured = null
         armed = true
+    }
+
+    /** Treats [v] as just captured: the next capture waits until the reading moves away from it. */
+    fun holdAt(v: Double) {
+        recent.clear()
+        captured = v
+        armed = false
     }
 
     /** Returns the value when it newly settled, otherwise null. A null reading (open, overload) re-arms. */
@@ -85,7 +94,7 @@ class StableDetector(
         val spread = recent.max() - recent.min()
         if (spread > 2 * tol(mean)) return null
         // An almost-zero reading on open probes is not a measurement.
-        if (abs(mean) <= absFloor) return null
+        if (abs(mean) <= zeroFloor) return null
         captured = mean
         armed = false
         return mean
@@ -127,6 +136,26 @@ object Speech {
             null -> ""
         }
         if (function == MeterFunction.TEMP) return String.format(Locale.ROOT, "%.1f degrees", value)
+        return spoken(value, unit)
+    }
+
+    /** Any value with a unit symbol (V, A, Ω, F, Hz, s, %, °C) as words: "8.002 mega hertz". */
+    fun number(value: Double, unit: String): String {
+        val word = when (unit) {
+            "V" -> "volts"
+            "A" -> "amps"
+            "Ω" -> "ohms"
+            "F" -> "farads"
+            "Hz" -> "hertz"
+            "s" -> "seconds"
+            "%" -> return String.format(Locale.ROOT, "%.1f percent", value)
+            "°C" -> return String.format(Locale.ROOT, "%.1f degrees", value)
+            else -> unit
+        }
+        return spoken(value, word)
+    }
+
+    private fun spoken(value: Double, unit: String): String {
         val a = abs(value)
         val (scale, prefix) = when {
             a == 0.0 -> 1.0 to ""
