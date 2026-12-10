@@ -155,6 +155,9 @@ class DemoInstrument(
     // CH1 on an I²C clock at 100 kHz with these pull-ups on 200 pF (DEMO:I2C <ohms>|OFF), 0 = off.
     private var i2cPullUp = 0.0
 
+    // CH1 and CH2 on a board's 3.3 and 1.8 V rails as it is switched on (DEMO:RAILS GOOD|DIP|OVER|OFF).
+    private var rails = "OFF"
+
     private fun carLevel(t: Double): Double {
         fun bridge(fe: Double, open: Boolean): Double {
             val a = sin(2 * PI * fe * t)
@@ -302,7 +305,9 @@ class DemoInstrument(
     private fun yinc(ch: Int) = chScale[ch - 1] * 3.0 / 80.0
 
     private fun signal(ch: Int, t: Double, phase: Double): Double = when (ch) {
-        1 -> if (i2cPullUp > 0) {
+        1 -> if (rails != "OFF") {
+            org.openosc.core.analysis.PowerUp.demoRail(rails, 1, t) + 0.01 * random.nextGaussian()
+        } else if (i2cPullUp > 0) {
             org.openosc.core.analysis.I2cBus.clockSignal(t, 100e3, i2cPullUp) + 0.01 * random.nextGaussian()
         } else if (light != "OFF") {
             org.openosc.core.analysis.LightFlicker.lamp(light, t + phase / (2 * PI * 1000.0)) + 0.003 * random.nextGaussian()
@@ -310,7 +315,9 @@ class DemoInstrument(
             val w = 2 * PI * signalFrequency1
             1.0 * sin(w * t + phase) + 0.05 * sin(3 * w * t + 3 * phase) + 0.01 * random.nextGaussian()
         }
-        else -> if (busBits.isNotEmpty()) busLevel(t, phase) else {
+        else -> if (rails != "OFF") {
+            org.openosc.core.analysis.PowerUp.demoRail(rails, 2, t) + 0.01 * random.nextGaussian()
+        } else if (busBits.isNotEmpty()) busLevel(t, phase) else {
             val period = 1.0 / signalFrequency2
             var x = ((t + phase / (2 * PI) * period) / period) % 1.0
             if (x < 0) x += 1.0
@@ -897,6 +904,7 @@ class DemoInstrument(
             "SOUR:ARB:POIN" -> reply(arbCodes.size.toString())
             "DEMO:SIG2" -> if (query) reply(sig2) else setBus(arg.trim().uppercase())
             "DEMO:I2C" -> if (query) reply(num(i2cPullUp)) else i2cPullUp = arg.trim().toDoubleOrNull()?.coerceIn(100.0, 1e6) ?: 0.0
+            "DEMO:RAILS" -> if (query) reply(rails) else rails = arg.trim().uppercase().takeIf { it in listOf("GOOD", "DIP", "OVER") } ?: "OFF"
             "DEMO:LIGHT" -> if (query) reply(light) else light = arg.trim().uppercase().takeIf { it in listOf("STEADY", "CHEAP", "PWM") } ?: "OFF"
             "DEMO:CAR" -> if (query) reply(car) else car = arg.trim().uppercase().takeIf { it in listOf("REST", "RUN", "DIODE", "CRANK", "WHEEL", "INJECTOR", "INJWEAK", "LAMBDA", "LAZY") } ?: "OFF"
             "DEMO:GLITCH" -> if (query) reply(glitchFrames.toString()) else glitchFrames = arg.trim().toIntOrNull()?.coerceIn(0, 100) ?: 1

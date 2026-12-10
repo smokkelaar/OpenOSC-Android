@@ -57,6 +57,12 @@ private fun applyCheckSetup(e: ScopeEngine, s: CheckSetup) {
     e.setChannelScale(1, s.voltsPerDiv)
     // AC signals sit in the middle; DC logic starts three divisions below the centre.
     e.setChannelOffset(1, s.offset ?: if (s.ac) 0.0 else -3 * s.voltsPerDiv)
+    if (s.both) {
+        e.setChannelEnabled(2, true)
+        e.setCoupling(2, s.ac)
+        e.setChannelScale(2, s.voltsPerDiv)
+        e.setChannelOffset(2, s.offset ?: if (s.ac) 0.0 else -3 * s.voltsPerDiv)
+    }
     // A single capture at a slow time base must not turn into roll mode.
     if (s.single && s.secondsPerDiv >= 0.05) e.setRoll(false)
     e.setTimeScale(s.secondsPerDiv)
@@ -101,6 +107,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             if (demoSignal != null) {
                 e.command("DEMO:LIGHT OFF")
                 e.command("DEMO:I2C OFF")
+                e.command("DEMO:RAILS OFF")
             }
         }
     }
@@ -108,6 +115,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
     Panel("Guided checks", onClose) {
         val k = kind
         val nominal = Units.parse(nominalText)
+        val rails = org.openosc.core.analysis.PowerUp.parseRails(nominalText)
         // The verdict comes first, so it stays in view in the short panel while measuring.
         if (k != null && armed) {
             val m = p?.measurements?.get(1)
@@ -160,6 +168,18 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                         }
                     }
                 }
+                CheckKind.POWERUP -> {
+                    val captured = status?.stopped == true
+                    val a = p?.traces?.get(1)
+                    val b = p?.traces?.get(2)
+                    remember(p, captured, nominalText) {
+                        if (!captured || a == null) {
+                            CheckResult("Armed: switch the board on (the capture starts as CH1 rises).", Verdict.INFO, emptyList())
+                        } else {
+                            org.openosc.core.analysis.PowerUp.check(a.samples(), b?.samples(), a.t0, a.dt, rails)
+                        }
+                    }
+                }
                 CheckKind.BOUNCE -> {
                     val captured = status?.stopped == true
                     val t = p?.traces?.get(1)
@@ -171,10 +191,10 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             Text(k.title, color = Palette.textDim, fontSize = 12.sp)
             CheckResultView(result)
             Row {
-                if (k == CheckKind.BOUNCE || k == CheckKind.CRANKING) {
+                if (k == CheckKind.BOUNCE || k == CheckKind.CRANKING || k == CheckKind.POWERUP) {
                     ActionButton("Re-arm", Palette.ok) { e.single() }
                 } else {
-                    ActionButton("Set up again") { applyCheckSetup(e, Checks.setup(k, nominal, family)) }
+                    ActionButton("Set up again") { applyCheckSetup(e, Checks.setup(k, nominal, family, rails)) }
                 }
                 ActionButton("Other check") {
                     armed = false
@@ -194,6 +214,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             if (demoSignal != null) {
                 e.command("DEMO:LIGHT OFF")
                 e.command("DEMO:I2C OFF")
+                e.command("DEMO:RAILS OFF")
             }
             demoRc = false
             demoCar = null
@@ -211,7 +232,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             return@Panel
         }
         Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
-        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C) {
+        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP) {
             OutlinedTextField(
                 value = nominalText,
                 onValueChange = { nominalText = it },
@@ -224,6 +245,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                             CheckKind.SPEED -> "Pulses per revolution (not needed for a 60−2 wheel)"
                             CheckKind.CABLE -> "Velocity factor (0.66 coax, 0.82 foam coax, 0.65 twisted pair)"
                             CheckKind.I2C -> "Pull-up resistor (optional), e.g. 4.7k"
+                            CheckKind.POWERUP -> "Rail voltages (optional), e.g. 3.3/1.8"
                             CheckKind.LIGHT -> "Dark level in volts (optional), if the covered sensor does not read 0 V"
                             else -> "Resistor (optional), e.g. 10k: gives C = τ/R"
                         },
@@ -265,6 +287,13 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:I2C $m")
             }
         }
+        if (demo && k == CheckKind.POWERUP) {
+            val names = mapOf("GOOD" to "Good board", "DIP" to "Load starts too early", "OVER" to "Ringing 1.8 V regulator")
+            ChoiceRow("Demo board (3.3 and 1.8 V)", names.keys.toList(), demoSignal ?: "", { names[it] ?: it }, Palette.ok) { m ->
+                demoSignal = m
+                e.command("DEMO:RAILS $m")
+            }
+        }
         if (k == CheckKind.LOGIC || k == CheckKind.BOUNCE || k == CheckKind.I2C) {
             ChoiceRow(null, LogicFamily.entries, family, { it.label }) { family = it }
         }
@@ -289,8 +318,8 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 )
             }
         }
-        ActionButton(if (k == CheckKind.BOUNCE || k == CheckKind.CRANKING) "Arm" else "Set up the scope", Palette.ok) {
-            applyCheckSetup(e, Checks.setup(k, nominal, family))
+        ActionButton(if (k == CheckKind.BOUNCE || k == CheckKind.CRANKING || k == CheckKind.POWERUP) "Arm" else "Set up the scope", Palette.ok) {
+            applyCheckSetup(e, Checks.setup(k, nominal, family, rails))
             armed = true
         }
     }

@@ -223,6 +223,15 @@ class ScreenshotTour {
         waitFor(15000, "the injector verdict") { compose.onAllNodesWithText("Switch-off spike").fetchSemanticsNodes().isNotEmpty() }
         settle(2000)
         shot("10d-scope-injector")
+        // Power-up of two rails: the demo board's 3.3 V rail dips while rising.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Power-up of supply rails").performScrollTo().performClick()
+        compose.onNodeWithText("Load starts too early").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("3.3/1.8")
+        compose.onNodeWithText("Arm").performScrollTo().performClick()
+        waitFor(15000, "the power-up capture") { compose.onAllNodesWithText("CH1 monotonic").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10f-scope-powerup")
         compose.onNodeWithText("Close").performClick()
         // Search: one capture with a glitch on the 1 kHz sine; pulses above 1.5 V find it.
         val en = vm.engine.value!!
