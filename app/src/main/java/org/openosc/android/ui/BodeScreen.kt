@@ -244,14 +244,15 @@ internal fun BodePlot(points: List<BodePoint>, summary: BodeSummary?, modifier: 
                 drawLine(Palette.grid, Offset(left, yy), Offset(right, yy))
                 textPaint.textAlign = Paint.Align.RIGHT
                 textPaint.color = Palette.ch1.toArgb()
-                nc.drawText("${g.toInt()}", left - 6f, yy + 9f, textPaint)
+                nc.drawText("${g.toInt()}", left - 6f, (yy + 9f).coerceIn(top + 18f, bottom - 2f), textPaint)
                 g -= if (gTop - gBot > 60) 20.0 else 10.0
             }
             var p = pTop
-            while (p >= pBot - 1e-9) {
+            // No phase axis for a level-only sweep (the microphone).
+            while (phases.isNotEmpty() && p >= pBot - 1e-9) {
                 textPaint.textAlign = Paint.Align.LEFT
                 textPaint.color = PhaseColor.toArgb()
-                nc.drawText("${p.toInt()}°", right + 6f, yp(p) + 9f, textPaint)
+                nc.drawText("${p.toInt()}°", right + 6f, (yp(p) + 9f).coerceIn(top + 18f, bottom - 2f), textPaint)
                 p -= if (pTop - pBot > 180) 90.0 else 45.0
             }
             textPaint.color = Palette.textDim.toArgb()
@@ -300,8 +301,10 @@ internal fun BodePlot(points: List<BodePoint>, summary: BodeSummary?, modifier: 
         }
         Row(Modifier.align(Alignment.TopEnd).padding(end = 60.dp, top = 4.dp)) {
             Text("gain dB", color = Palette.ch1, fontSize = 11.sp)
-            androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
-            Text("phase", color = PhaseColor, fontSize = 11.sp)
+            if (phases.isNotEmpty()) {
+                androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+                Text("phase", color = PhaseColor, fontSize = 11.sp)
+            }
         }
     }
 }
