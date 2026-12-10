@@ -75,7 +75,21 @@ class ScreenshotTour {
     private fun waitFor(timeoutMs: Long, what: String, condition: () -> Boolean) {
         val end = System.currentTimeMillis() + timeoutMs
         while (!condition()) {
-            check(System.currentTimeMillis() < end) { "Timed out waiting for $what (connection ${vm.connection.value})" }
+            if (System.currentTimeMillis() >= end) {
+                // What the screen showed, for the CI log, and a picture of it.
+                val texts = try {
+                    compose.onAllNodes(androidx.compose.ui.test.isRoot().not()).fetchSemanticsNodes()
+                        .flatMap { n -> n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.map { it.text } ?: emptyList() }
+                        .distinct().take(60).joinToString(" | ")
+                } catch (e: Throwable) {
+                    "?"
+                }
+                try {
+                    shot("zz-timeout-" + what.replace(Regex("[^A-Za-z0-9]+"), "-"))
+                } catch (e: Throwable) {
+                }
+                error("Timed out waiting for $what (connection ${vm.connection.value}). On screen: $texts")
+            }
             Thread.sleep(40)
             pump()
         }

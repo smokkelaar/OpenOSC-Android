@@ -184,6 +184,8 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             return@Panel
         }
         val pick: (CheckKind) -> Unit = { c ->
+            // The field means something else for each check (cylinders, velocity factor, dark level).
+            if (c != kind) nominalText = ""
             kind = c
             armed = false
             // The previous check's demo part, car or lamp would cover the new one's signal.
