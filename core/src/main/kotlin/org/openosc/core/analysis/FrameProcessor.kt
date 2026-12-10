@@ -167,9 +167,10 @@ class FrameProcessor {
             specPow = null
             specCount = 1
         }
+        // Max hold follows each frame's own spectrum, so a short burst stays even while averaging.
         val hold = if (o.fftMaxHold) {
-            val h = specHold?.takeIf { it.size == out.size } ?: out.copyOf()
-            for (i in h.indices) if (out[i] > h[i]) h[i] = out[i]
+            val h = specHold?.takeIf { it.size == s.dbv.size } ?: s.dbv.copyOf()
+            for (i in h.indices) if (s.dbv[i] > h[i]) h[i] = s.dbv[i]
             specHold = h
             h.copyOf()
         } else {
