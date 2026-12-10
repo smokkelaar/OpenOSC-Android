@@ -22,8 +22,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +46,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -784,11 +788,62 @@ private fun CursorPanel(vm: AppViewModel, onClose: () -> Unit) {
     }
 }
 
+/** Low and high limits on the followed measurement, with an alarm and a count of the frames outside. */
+@Composable
+private fun LimitSection(vm: AppViewModel, t: TrendTarget, limits: org.openosc.android.TrendLimits, stats: org.openosc.android.LimitStats) {
+    var lowText by remember(t) { mutableStateOf(limits.low?.let { Units.format(it, "", 5).trim() } ?: "") }
+    var highText by remember(t) { mutableStateOf(limits.high?.let { Units.format(it, "", 5).trim() } ?: "") }
+    fun apply() = vm.setTrendLimits(limits.copy(low = Units.parse(lowText), high = Units.parse(highText)))
+    SectionTitle("Limits: alarm outside them")
+    Row {
+        OutlinedTextField(
+            value = lowText,
+            onValueChange = { lowText = it },
+            label = { Text("Low (${t.measurement.unit})") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { apply() }),
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        OutlinedTextField(
+            value = highText,
+            onValueChange = { highText = it },
+            label = { Text("High (${t.measurement.unit})") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { apply() }),
+            modifier = Modifier.weight(1f),
+        )
+    }
+    Row {
+        ActionButton("Watch") { apply() }
+        ActionButton("Clear", Palette.bad) {
+            lowText = ""
+            highText = ""
+            vm.setTrendLimits(limits.copy(low = null, high = null))
+        }
+    }
+    SwitchRow("Beep and vibrate", limits.beep) { vm.setTrendLimits(limits.copy(beep = it)) }
+    SwitchRow("Stop on the first one (keeps that frame)", limits.stop) { vm.setTrendLimits(limits.copy(stop = it)) }
+    if (limits.low != null || limits.high != null) {
+        val text = if (stats.outside == 0) {
+            "All ${stats.checked} frames inside."
+        } else {
+            val ago = stats.lastAt?.let { (System.currentTimeMillis() - it) / 1000 } ?: 0
+            "${stats.outside} of ${stats.checked} frames outside; worst ${Units.format(stats.worst, t.measurement.unit, 5)}, the last ${ago} s ago."
+        }
+        Text(text, color = if (stats.outside == 0) Palette.ok else Palette.bad, fontSize = 13.sp, modifier = Modifier.testTag("limit-status"))
+    }
+}
+
 @Composable
 private fun MeasurePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
     val view by vm.view.collectAsState()
     val target by vm.trendTarget.collectAsState()
     val trend by vm.trend.collectAsState()
+    val limits by vm.trendLimits.collectAsState()
+    val limitStats by vm.limitStats.collectAsState()
     Panel("Measurements (all samples, on the phone)", onClose) {
         SwitchRow("Show on the plot", view.showMeasurements) { v -> vm.updateView { it.copy(showMeasurements = v) } }
         SectionTitle("Follow one measurement over time")
@@ -801,7 +856,7 @@ private fun MeasurePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Un
         }
         target?.let { t ->
             if (trend.size >= 2) {
-                TrendChart(trend, t.measurement.unit, Modifier.fillMaxWidth().height(110.dp))
+                TrendChart(trend, t.measurement.unit, Modifier.fillMaxWidth().height(110.dp), limits.low, limits.high)
                 val vals = trend.map { it.second }
                 val mean = vals.average()
                 val sd = kotlin.math.sqrt(vals.sumOf { (it - mean) * (it - mean) } / (vals.size - 1).coerceAtLeast(1))
@@ -814,6 +869,7 @@ private fun MeasurePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Un
             } else {
                 Text("Collecting…", color = Palette.textDim, fontSize = 12.sp)
             }
+            LimitSection(vm, t, limits, limitStats)
         }
         SectionTitle("Shown measurements")
         FlowRow {

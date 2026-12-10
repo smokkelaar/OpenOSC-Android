@@ -197,9 +197,9 @@ private fun StatText(label: String, value: String) {
 }
 
 @Composable
-fun TrendChart(points: List<Pair<Long, Double>>, unit: String, modifier: Modifier = Modifier) {
-    val lo = points.minOf { it.second }
-    val hi = points.maxOf { it.second }
+fun TrendChart(points: List<Pair<Long, Double>>, unit: String, modifier: Modifier = Modifier, limitLow: Double? = null, limitHigh: Double? = null) {
+    val lo = minOf(points.minOf { it.second }, limitLow ?: Double.MAX_VALUE)
+    val hi = maxOf(points.maxOf { it.second }, limitHigh ?: -Double.MAX_VALUE)
     Box(modifier.background(Palette.surface, RoundedCornerShape(10.dp)).padding(6.dp)) {
         Canvas(Modifier.fillMaxSize()) {
             val t0 = points.first().first
@@ -218,6 +218,13 @@ fun TrendChart(points: List<Pair<Long, Double>>, unit: String, modifier: Modifie
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             drawPath(path, Palette.ok, style = Stroke(width = 2.dp.toPx()))
+            for (lim in listOfNotNull(limitLow, limitHigh)) {
+                val y = size.height - ((lim - y0) / (y1 - y0)).toFloat() * size.height
+                drawLine(
+                    Palette.bad, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.5.dp.toPx(),
+                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx())),
+                )
+            }
         }
         Text(Units.format(hi, unit, 5), color = Palette.textDim, fontSize = 10.sp, modifier = Modifier.align(Alignment.TopStart))
         Text(Units.format(lo, unit, 5), color = Palette.textDim, fontSize = 10.sp, modifier = Modifier.align(Alignment.BottomStart))

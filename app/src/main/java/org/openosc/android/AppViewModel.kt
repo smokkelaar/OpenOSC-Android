@@ -109,6 +109,16 @@ data class HuntState(val checked: Int = 0, val learning: Double = 0.0, val relea
 /** A measurement followed over time. */
 data class TrendTarget(val channel: Int, val measurement: Measurement)
 
+/** Limits on the followed measurement: every frame outside them is counted, with an alarm. */
+data class TrendLimits(val low: Double? = null, val high: Double? = null, val beep: Boolean = true, val stop: Boolean = false) {
+    fun outside(v: Double) = (low != null && v < low) || (high != null && v > high)
+
+    /** How far [v] lies outside the band (0 inside). */
+    fun excess(v: Double) = maxOf(low?.let { it - v } ?: 0.0, high?.let { v - it } ?: 0.0, 0.0)
+}
+
+data class LimitStats(val outside: Int = 0, val checked: Int = 0, val worst: Double? = null, val lastAt: Long? = null)
+
 /** A frozen copy of a trace shown behind the live one (REF). */
 class ReferenceTrace(val channel: Int, val t0: Double, val dt: Double, val v: FloatArray)
 
@@ -174,6 +184,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** One measurement followed over time, with phone timestamps. */
     val trendTarget = MutableStateFlow<TrendTarget?>(null)
     val trend = MutableStateFlow<List<Pair<Long, Double>>>(emptyList())
+    val trendLimits = MutableStateFlow(TrendLimits())
+    val limitStats = MutableStateFlow(LimitStats())
+    private var lastLimitAlert = 0L
 
     /** The last frames kept on the phone, to look back after something happened. */
     private val history = ArrayDeque<Frame>()
@@ -305,7 +318,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         trendTarget.value?.let { t ->
             p.measurements[t.channel]?.get(t.measurement)?.let { v ->
-                trend.value = (trend.value + (System.currentTimeMillis() to v)).takeLast(3000)
+                val now = System.currentTimeMillis()
+                trend.value = (trend.value + (now to v)).takeLast(3000)
+                val lim = trendLimits.value
+                if (lim.low != null || lim.high != null) {
+                    val st = limitStats.value
+                    if (lim.outside(v)) {
+                        val worst = st.worst?.takeIf { lim.excess(it) >= lim.excess(v) } ?: v
+                        limitStats.value = LimitStats(st.outside + 1, st.checked + 1, worst, now)
+                        appendLog(". ${chNameOf(t.channel)} ${t.measurement.label} outside the limits: $v")
+                        if (lim.beep && now - lastLimitAlert > 1000) {
+                            lastLimitAlert = now
+                            assistant.alert()
+                        }
+                        if (lim.stop) _engine.value?.stopAcquisition()
+                    } else {
+                        limitStats.value = st.copy(checked = st.checked + 1)
+                    }
+                }
             }
         }
     }
@@ -337,9 +367,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setTrend(target: TrendTarget?) {
+        if (target != trendTarget.value) trendLimits.value = trendLimits.value.copy(low = null, high = null)
         trendTarget.value = target
         trend.value = emptyList()
+        limitStats.value = LimitStats()
     }
+
+    fun setTrendLimits(l: TrendLimits) {
+        trendLimits.value = l
+        limitStats.value = LimitStats()
+    }
+
+    private fun chNameOf(ch: Int) = "CH$ch"
 
     fun resetMask() {
         maskStats.value = MaskStats()
