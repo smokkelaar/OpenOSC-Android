@@ -30,7 +30,11 @@ data class CheckSetup(
     val normal: Boolean = false,
     /** CH2 too, with the same scale and offset (two supply rails). */
     val both: Boolean = false,
+    /** CH2 with its own coupling, scale and offset (a second, different signal). */
+    val ch2: Ch2Setup? = null,
 )
+
+data class Ch2Setup(val ac: Boolean, val voltsPerDiv: Double, val offset: Double)
 
 /** How the checks are listed, so a job is found at a glance. */
 enum class CheckGroup(val label: String) {
@@ -68,6 +72,11 @@ enum class CheckKind(val title: String, val hint: String, val group: CheckGroup 
     IGNITION(
         "Ignition coil (primary)",
         "CH1 on the coil's negative terminal (the wire the ECU or igniter switches to ground) with the 10× probe set to 10×: the firing spike reaches 200–400 V. Engine running or cranking. A coil-on-plug with a built-in igniter (a 5 V trigger wire) has no primary to probe.",
+        group = CheckGroup.CAR,
+    ),
+    CAMCRANK(
+        "Cam and crank timing",
+        "CH1 on the crankshaft sensor (a trigger wheel with a gap, such as 60−2), CH2 on the camshaft sensor's signal wire, engine idling or cranking. Every cam edge gets its angle in crank degrees after the gap; enter the known-good angle for the engine to find a belt or chain that has jumped or stretched.",
         group = CheckGroup.CAR,
     ),
     LAMBDA(
@@ -165,6 +174,12 @@ object Checks {
         // 0–350 V on screen (0 V three divisions down), 5 ms of dwell before the spike and 5 ms of
         // spark and ringing after it; only triggered frames.
         CheckKind.IGNITION -> CheckSetup(ac = false, voltsPerDiv = 50.0, secondsPerDiv = 1e-3, triggerLevel = 100.0, offset = -150.0, normal = true)
+        // 200 ms on screen: one and a half cam turns at idle. CH1 inductive (±8 V), CH2 a Hall
+        // sensor from 0 V three divisions down to 14 V.
+        CheckKind.CAMCRANK -> CheckSetup(
+            ac = true, voltsPerDiv = 2.0, secondsPerDiv = 20e-3, triggerLevel = 0.0,
+            ch2 = Ch2Setup(ac = false, voltsPerDiv = 2.0, offset = -6.0),
+        )
         // 0–1.6 V and ten seconds on screen (rolling).
         CheckKind.LAMBDA -> CheckSetup(ac = false, voltsPerDiv = 0.2, secondsPerDiv = 1.0, triggerLevel = 0.45, offset = -0.8)
         // A few revolutions of a wheel at idle on screen.

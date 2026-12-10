@@ -51,7 +51,7 @@ private fun applyCheckSetup(e: ScopeEngine, s: CheckSetup) {
     e.setChannelEnabled(1, true)
     e.setCoupling(1, s.ac)
     // One-channel checks: CH2 off halves the data per frame (faster over Bluetooth) and clears the plot.
-    if (!s.both) e.setChannelEnabled(2, false)
+    if (!s.both && s.ch2 == null) e.setChannelEnabled(2, false)
     if (s.auto) {
         e.autoSetup()
         return
@@ -64,6 +64,12 @@ private fun applyCheckSetup(e: ScopeEngine, s: CheckSetup) {
         e.setCoupling(2, s.ac)
         e.setChannelScale(2, s.voltsPerDiv)
         e.setChannelOffset(2, s.offset ?: if (s.ac) 0.0 else -3 * s.voltsPerDiv)
+    }
+    s.ch2?.let { c ->
+        e.setChannelEnabled(2, true)
+        e.setCoupling(2, c.ac)
+        e.setChannelScale(2, c.voltsPerDiv)
+        e.setChannelOffset(2, c.offset)
     }
     // A single capture at a slow time base must not turn into roll mode.
     if (s.single && s.secondsPerDiv >= 0.05) e.setRoll(false)
@@ -160,6 +166,11 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 CheckKind.IGNITION -> {
                     val t = p?.traces?.get(1)
                     remember(p) { org.openosc.core.analysis.Ignition.check(t?.samples(), t?.dt ?: 0.0) }
+                }
+                CheckKind.CAMCRANK -> {
+                    val a = p?.traces?.get(1)
+                    val b = p?.traces?.get(2)
+                    remember(p, nominal) { org.openosc.core.analysis.CamCrank.check(a?.samples(), b?.samples(), a?.dt ?: 0.0, nominal) }
                 }
                 CheckKind.LAMBDA -> {
                     val t = p?.traces?.get(1)
@@ -286,7 +297,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             return@Panel
         }
         Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
-        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP || k == CheckKind.MAINS || k == CheckKind.MOTOR || k == CheckKind.COIL || k == CheckKind.BATTERY || k == CheckKind.SWITCHER) {
+        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP || k == CheckKind.MAINS || k == CheckKind.MOTOR || k == CheckKind.COIL || k == CheckKind.BATTERY || k == CheckKind.SWITCHER || k == CheckKind.CAMCRANK) {
             OutlinedTextField(
                 value = nominalText,
                 onValueChange = { nominalText = it },
@@ -305,6 +316,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                             CheckKind.COIL -> "Shunt and supply, e.g. 0.1/12"
                             CheckKind.BATTERY -> "Load resistor and battery voltage, e.g. 2.2/3.7"
                             CheckKind.SWITCHER -> "Input and output voltage, e.g. 12/5"
+                            CheckKind.CAMCRANK -> "Known-good angle of the cam's rising edge, ° after the gap (optional)"
                             CheckKind.LIGHT -> "Dark level in volts (optional), if the covered sensor does not read 0 V"
                             else -> "Resistor (optional), e.g. 10k: gives C = τ/R"
                         },
@@ -314,12 +326,13 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (demo && (k == CheckKind.CHARGING || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.INJECTOR || k == CheckKind.IGNITION || k == CheckKind.LAMBDA)) {
+        if (demo && (k == CheckKind.CHARGING || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.INJECTOR || k == CheckKind.IGNITION || k == CheckKind.CAMCRANK || k == CheckKind.LAMBDA)) {
             val options = when (k) {
                 CheckKind.CHARGING -> listOf("REST", "RUN", "DIODE")
                 CheckKind.CRANKING -> listOf("CRANK")
                 CheckKind.INJECTOR -> listOf("INJECTOR", "INJWEAK")
                 CheckKind.IGNITION -> listOf("IGNITION", "IGNWEAK")
+                CheckKind.CAMCRANK -> listOf("CAMCRANK", "CAMJUMP")
                 CheckKind.LAMBDA -> listOf("LAMBDA", "LAZY")
                 else -> listOf("WHEEL")
             }
@@ -327,6 +340,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 "REST" to "Engine off", "RUN" to "Running", "DIODE" to "Bad diode", "CRANK" to "A start, one weak cylinder",
                 "WHEEL" to "Crankshaft sensor at idle", "INJECTOR" to "Good injector", "INJWEAK" to "Shorted turns",
                 "IGNITION" to "Good coil", "IGNWEAK" to "Coil with shorted turns",
+                "CAMCRANK" to "Timing right (cam rises at 40°)", "CAMJUMP" to "Belt jumped two teeth",
                 "LAMBDA" to "Good sensor", "LAZY" to "Lazy sensor",
             )
             ChoiceRow("Demo car", options, demoCar ?: "", { names[it] ?: it }, Palette.ok) { m ->

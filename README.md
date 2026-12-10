@@ -90,6 +90,10 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   and slope (a rising spark line means resistance in the plug gap, lead or boot; a short or a
   long spark points at the plug or the mixture), and the coil's ringing after the spark,
   which shorted turns damp to one or two oscillations.
+- Cam and crank timing from both sensors at once (crank wheel on CH1, cam sensor on CH2):
+  every cam edge in crankshaft degrees after the wheel's gap, over the whole 720° cycle, and
+  against the known-good angle for the engine a belt or chain that has jumped a tooth (one
+  tooth is 6° on a 60−2 wheel) or a stretched chain, without opening the engine.
 - Speed sensors: rpm from a Hall, optical or inductive pickup; a crankshaft trigger wheel
   (60−2, 36−1, …) is recognised from its gap, so no tooth count is needed, and an uneven
   tooth spacing (a damaged tooth, a loose sensor) is flagged.
@@ -211,7 +215,7 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 
 **Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
 files, settings, parts on the component tester, and a filter, a woofer and other parts for
-the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, an I²C clock with weak or strong pull-ups, a board switching on its 3.3 and 1.8 V rails, a 1 MHz clock with spread spectrum or jitter, a 230/12 V mains transformer, a 14-pole brushless motor, a 100 µH coil on a pulse tester, an 18650 cell under a switched load, a 12 → 5 V buck converter (steady, light load, skipping or with an oscillating loop), a car battery, injectors, ignition coils and lambda sensors for the car checks, and a UART,
+the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, an I²C clock with weak or strong pull-ups, a board switching on its 3.3 and 1.8 V rails, a 1 MHz clock with spread spectrum or jitter, a 230/12 V mains transformer, a 14-pole brushless motor, a 100 µH coil on a pulse tester, an 18650 cell under a switched load, a 12 → 5 V buck converter (steady, light load, skipping or with an oscillating loop), a car battery, injectors, ignition coils, a cam and crank pair and lambda sensors for the car checks, and a UART,
 CAN or LIN bus on CH2 for the decoders), so the whole app can be tried without a meter.
 
 ## Connecting

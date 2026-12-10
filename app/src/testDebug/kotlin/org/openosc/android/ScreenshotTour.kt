@@ -288,7 +288,19 @@ class ScreenshotTour {
         waitFor(15000, "the ignition verdict") { compose.onAllNodesWithText("Coil oscillations").fetchSemanticsNodes().isNotEmpty() }
         settle(1500)
         shot("10m-scope-ignition")
+        // Cam and crank: the demo engine's belt has jumped two teeth.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Cam and crank timing").performScrollTo().performClick()
+        compose.onNodeWithText("Belt jumped two teeth").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("40")
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the cam timing verdict") { compose.onAllNodesWithText("Against known-good").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10n-scope-camcrank")
         compose.onNodeWithText("Close").performClick()
+        // Let the panel go first: closing it turns the demo's check signals off, and that must
+        // reach the instrument before the search's capture below.
+        settle(500)
         // Search: one capture with a glitch on the 1 kHz sine; pulses above 1.5 V find it.
         val en = vm.engine.value!!
         // The checks leave CH1 at their own scale: back to the 1 V sine at 1 V/div, centred.

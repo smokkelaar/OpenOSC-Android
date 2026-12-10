@@ -191,6 +191,7 @@ class DemoInstrument(
             "INJWEAK" -> org.openosc.core.analysis.CarSensors.injectorSignal(t, weak = true)
             "IGNITION" -> org.openosc.core.analysis.Ignition.demoPrimary(t)
             "IGNWEAK" -> org.openosc.core.analysis.Ignition.demoPrimary(t, weak = true)
+            "CAMCRANK", "CAMJUMP" -> org.openosc.core.analysis.CamCrank.demoCrank(t)
             "LAMBDA" -> org.openosc.core.analysis.CarSensors.lambdaSignal(t)
             "LAZY" -> org.openosc.core.analysis.CarSensors.lambdaSignal(t, lazy = true)
             // 0.27 is the healthy bridge's ripple in these units: scale it to 0.15 V.
@@ -343,7 +344,7 @@ class DemoInstrument(
             org.openosc.core.analysis.I2cBus.clockSignal(t, 100e3, i2cPullUp) + 0.01 * random.nextGaussian()
         } else if (light != "OFF") {
             org.openosc.core.analysis.LightFlicker.lamp(light, t + phase / (2 * PI * 1000.0)) + 0.003 * random.nextGaussian()
-        } else if (car != "OFF") carLevel(if (car == "CRANK" || car.startsWith("INJ") || car.startsWith("IGN")) t else t + phase / (2 * PI * 1000.0)) else {
+        } else if (car != "OFF") carLevel(if (car == "CRANK" || car.startsWith("INJ") || car.startsWith("IGN") || car.startsWith("CAM")) t else t + phase / (2 * PI * 1000.0)) else {
             val w = 2 * PI * signalFrequency1
             1.0 * sin(w * t + phase) + 0.05 * sin(3 * w * t + 3 * phase) + 0.01 * random.nextGaussian()
         }
@@ -351,6 +352,8 @@ class DemoInstrument(
             org.openosc.core.analysis.MotorCheck.demoLine(motor, 2, t) + 0.02 * random.nextGaussian()
         } else if (rails != "OFF") {
             org.openosc.core.analysis.PowerUp.demoRail(rails, 2, t) + 0.01 * random.nextGaussian()
+        } else if (car == "CAMCRANK" || car == "CAMJUMP") {
+            org.openosc.core.analysis.CamCrank.demoCam(t, if (car == "CAMJUMP") 12.0 else 0.0) + 0.02 * random.nextGaussian()
         } else if (busBits.isNotEmpty()) busLevel(t, phase) else {
             val period = 1.0 / signalFrequency2
             var x = ((t + phase / (2 * PI) * period) / period) % 1.0
@@ -946,7 +949,7 @@ class DemoInstrument(
             "DEMO:CLOCK" -> if (query) reply(demoClock) else demoClock = arg.trim().uppercase().takeIf { it in listOf("SSC", "PJ", "CLEAN") } ?: "OFF"
             "DEMO:RAILS" -> if (query) reply(rails) else rails = arg.trim().uppercase().takeIf { it in listOf("GOOD", "DIP", "OVER") } ?: "OFF"
             "DEMO:LIGHT" -> if (query) reply(light) else light = arg.trim().uppercase().takeIf { it in listOf("STEADY", "CHEAP", "PWM") } ?: "OFF"
-            "DEMO:CAR" -> if (query) reply(car) else car = arg.trim().uppercase().takeIf { it in listOf("REST", "RUN", "DIODE", "CRANK", "WHEEL", "INJECTOR", "INJWEAK", "IGNITION", "IGNWEAK", "LAMBDA", "LAZY") } ?: "OFF"
+            "DEMO:CAR" -> if (query) reply(car) else car = arg.trim().uppercase().takeIf { it in listOf("REST", "RUN", "DIODE", "CRANK", "WHEEL", "INJECTOR", "INJWEAK", "IGNITION", "IGNWEAK", "CAMCRANK", "CAMJUMP", "LAMBDA", "LAZY") } ?: "OFF"
             "DEMO:GLITCH" -> if (query) reply(glitchFrames.toString()) else glitchFrames = arg.trim().toIntOrNull()?.coerceIn(0, 100) ?: 1
             "DEMO:PART" -> if (query) reply(demoPart ?: "OFF") else {
                 val parts = arg.split(',').map { it.trim().uppercase() }
