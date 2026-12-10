@@ -132,6 +132,9 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
     private var lastSettingsMs = 0L
     private var lastStatusMs = 0L
     private var lastOverviewMs = 0L
+
+    /** The record changed since the last overview (time base, depth, channels). */
+    private var overviewStale = true
     private var lastMeasMs = 0L
     private var lastSeq = -1L
     private var deepFetchedSeq = -1L // ACQ:FRAM? when the stopped record was fetched (-1: not known).
@@ -435,6 +438,7 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
         ) {
             recordDirty = true
             windowDirty = true
+            overviewStale = true
         }
     }
 
@@ -590,9 +594,15 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
             }
 
             val now = now()
-            if (overviewEnabled && _info.value?.hasEnvelope == true && now - lastOverviewMs > 1000) {
+            // WAV:ENV? walks the whole record on the meter and holds its main loop for about a
+            // second (SYST:STAL? on a ZT703S, OpenOSC 0.23.18): fetched once a second it kept the
+            // meter busy all the time. Now: soon after the record changed, otherwise every 10 s.
+            val overviewAge = now - lastOverviewMs
+            val overviewDue = overviewAge > OVERVIEW_INTERVAL_MS || (overviewStale && overviewAge > OVERVIEW_MIN_GAP_MS)
+            if (overviewEnabled && _info.value?.hasEnvelope == true && overviewDue) {
                 lastOverviewMs = now
-                session.queryBlock("WAV:ENV? 1000", frameTimeoutMs())?.let { env ->
+                overviewStale = false
+                session.queryBlock("WAV:ENV? $OVERVIEW_BUCKETS", frameTimeoutMs())?.let { env ->
                     Parsers.parseFrameBlock(env, FrameKind.ENVELOPE)?.let { _overview.value = it }
                 }
             }
@@ -660,6 +670,15 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
     private fun now() = System.currentTimeMillis()
 
     companion object {
+        /** Overview refresh while nothing changes; WAV:ENV? stalls the meter's main loop for ~1 s. */
+        const val OVERVIEW_INTERVAL_MS = 10_000L
+
+        /** Shortest gap between two overviews after a change. */
+        const val OVERVIEW_MIN_GAP_MS = 2_000L
+
+        /** Overview strip resolution: min/max pairs over the whole record (the desktop app uses 400). */
+        const val OVERVIEW_BUCKETS = 400
+
         /** Screen time span for the settings: left and right edge relative to the trigger. */
         fun screenSpan(s: ScopeSettings): Pair<Double, Double> {
             val center = (0.5 - s.triggerPosition / 100.0) * 10.0 * s.timeScale
