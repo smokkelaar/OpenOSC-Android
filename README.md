@@ -39,6 +39,15 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   pulse, runt or gap, optionally wider or narrower than a limit, with the min, mean and max
   width; tap a match (or step with the arrows) and the zoomed view jumps there. The list
   exports as CSV.
+- Timing and jitter of a clock from one capture: every rising edge of the record is timed,
+  giving the period jitter, the cycle-to-cycle jitter and the time-interval error (TIE)
+  against an ideal clock, the frequency over time, and the TIE's spectrum, which names what
+  modulates the clock: a spread-spectrum sweep (with its swing and rate), periodic jitter
+  from a regulator or PLL, or mains hum. The scope's own limit per edge is shown, so a clean
+  clock is not taken for a jittery one. The edges export as CSV.
+- Time base calibration: measure a known clock (a 10 MHz GPS or rubidium reference, a TCXO,
+  a GPS module's 1 PPS) and the app corrects every time and frequency for the meter's own
+  crystal, so the ppm of the oscillator check means something.
 - Saved setups on the phone: channels, time base, trigger and sweep under a name, recalled
   with one tap.
 - History: the last 100 frames stay on the phone, so you can slide back after a glitch.
@@ -87,6 +96,10 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   starts too early, resets or confuses chips), the overshoot, the time to settle within 2 %,
   a rail that had not discharged before the start (no power-on reset), the levels against the
   nominal ones, and the order and delay between the two rails.
+- Mains quality through a small transformer (never on the mains itself): the frequency (to
+  the millihertz with a calibrated time base), the voltage, the crest factor and the harmonics
+  up to the 40th with the THD, each against the EN 50160 limits; a flat-topped wave points at
+  the rectifier loads on the network.
 - Light flicker from a photodiode or a small solar cell: the flicker frequency, percent
   flicker and flicker index, the IEEE 1789 risk zone (no effect, low or high risk) and the
   stroboscopic visibility measure (SVM, the EU ecodesign limit is 0.4). Finds the LED lamp
@@ -174,7 +187,7 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 
 **Demo mode** simulates a ZT703S (signals, DMM, generator, Bode with a 1 kHz low-pass,
 files, settings, parts on the component tester, and a filter, a woofer and other parts for
-the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, an I²C clock with weak or strong pull-ups, a board switching on its 3.3 and 1.8 V rails, a car battery, injectors and lambda sensors for the car checks, and a UART,
+the phone sweep, an RC for the step check, 30 m of coax for the cable check, three lamps for the flicker check, an I²C clock with weak or strong pull-ups, a board switching on its 3.3 and 1.8 V rails, a 1 MHz clock with spread spectrum or jitter, a 230/12 V mains transformer, a car battery, injectors and lambda sensors for the car checks, and a UART,
 CAN or LIN bus on CH2 for the decoders), so the whole app can be tried without a meter.
 
 ## Connecting

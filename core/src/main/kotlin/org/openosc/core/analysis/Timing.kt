@@ -24,9 +24,13 @@ object Timing {
     data class Component(val frequency: Double, val amplitude: Double)
 
     class Result(
+        /** True when the edges are faster than one sample interval. */
+        val unresolved: Boolean,
         /** Rising edge times (s, the record's time). */
         val edges: DoubleArray,
         val frequency: Double,
+        /** Standard uncertainty of [frequency] from the scatter of the edges about the fit (Hz). */
+        val frequencySigma: Double,
         val periodRms: Double,
         val periodPkPk: Double,
         val c2cRms: Double,
@@ -170,6 +174,8 @@ object Timing {
         val c2c = DoubleArray(p.size - 1) { p[it + 1] - p[it] }
         val c2cRms = sqrt(c2c.sumOf { it * it } / c2c.size)
         val tieRms = sqrt(tie.sumOf { it * it } / k)
+        val slopeSigma = sqrt(tie.sumOf { it * it } / (k - 2)) / sqrt(sxx)
+        val frequencySigma = f0 * slopeSigma / period
         // The scope's limit: voltage noise over the slope, or the sample grid for an edge within one sample.
         val sigmaV = max(noise(v), q / sqrt(12.0))
         val slope = slopes.average()
@@ -200,7 +206,10 @@ object Timing {
             for (i in first until bins) if (spectrum[i] > spectrum[best]) best = i
             val rest = spectrum.copyOfRange(first, bins).also { it.sort() }
             val median = rest[rest.size / 2]
-            if (spectrum[best] > 8 * median && spectrum[best] > floor / 2 && best < bins - 1) {
+            // Edges faster than a sample leave a beat between the clock and the sample clock in the
+            // TIE (a sawtooth of about ±dt/2), so a component must stand well above that.
+            val minimum = (if (unresolved) 2.0 else 0.5) * floor
+            if (spectrum[best] > 8 * median && spectrum[best] > minimum && best < bins - 1) {
                 // Parabolic peak on the log magnitudes for a finer frequency.
                 val a = ln(spectrum[best - 1].coerceAtLeast(1e-30))
                 val b = ln(spectrum[best].coerceAtLeast(1e-30))
@@ -232,9 +241,11 @@ object Timing {
         }
         val deviationPct = (trackPpm.max() - trackPpm.min()) / 1e4
 
-        val summary = describe(f0, main, deviationPct, tieRms, periodRms, floor)
+        val summary = describe(f0, main, deviationPct, tieRms, periodRms, floor) +
+            if (unresolved) " The edges are faster than one sample, so each is timed to about ±${fmt(dt / 2, "s")}: a faster time base resolves more." else ""
         return Result(
-            edges = t, frequency = f0,
+            unresolved = unresolved,
+            edges = t, frequency = f0, frequencySigma = frequencySigma,
             periodRms = periodRms, periodPkPk = p.max() - p.min(),
             c2cRms = c2cRms, c2cMax = c2c.maxOf { abs(it) },
             tieRms = tieRms, tiePkPk = tie.max() - tie.min(),

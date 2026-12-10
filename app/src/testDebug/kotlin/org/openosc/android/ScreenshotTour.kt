@@ -232,6 +232,15 @@ class ScreenshotTour {
         waitFor(15000, "the power-up capture") { compose.onAllNodesWithText("CH1 monotonic").fetchSemanticsNodes().isNotEmpty() }
         settle(1500)
         shot("10f-scope-powerup")
+        // Mains quality through the demo's 230/12 V transformer, flat-topped.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Mains quality (transformer)").performScrollTo().performClick()
+        compose.onNodeWithText("Flat-topped").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("230/12")
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the mains verdict") { compose.onAllNodesWithText("Crest factor").fetchSemanticsNodes().isNotEmpty() }
+        settle(2000)
+        shot("10h-scope-mains")
         compose.onNodeWithText("Close").performClick()
         // Search: one capture with a glitch on the 1 kHz sine; pulses above 1.5 V find it.
         val en = vm.engine.value!!
@@ -254,6 +263,13 @@ class ScreenshotTour {
         compose.onNodeWithText("▶").performScrollTo().performClick()
         settle(1500)
         shot("10e-scope-search")
+        compose.onNodeWithText("Close").performClick()
+        // Jitter: the demo's spread-spectrum clock, one capture.
+        compose.onNodeWithText("Jitter").performScrollTo().performClick()
+        compose.onNodeWithText("Spread-spectrum").performScrollTo().performClick()
+        waitFor(15000, "the timing analysis") { compose.onAllNodesWithText("Spread-spectrum clock", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10g-scope-jitter")
         compose.onNodeWithText("Close").performClick()
         en.run()
     }

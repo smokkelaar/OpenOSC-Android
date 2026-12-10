@@ -621,7 +621,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             .putInt("averaging", o.averaging)
             .putString("fftWindow", o.fftWindow.name)
             .putBoolean("measure", o.measure)
+            .putString("timebasePpm", o.timebasePpm.toString())
             .apply()
+    }
+
+    /**
+     * Calibrates the meter's time base: [measuredHz] is a reference clock of [referenceHz] as the
+     * app measures it now (with the present correction). Returns the new correction in ppm, or
+     * null when the two are too far apart to be the same clock.
+     */
+    fun calibrateTimebase(measuredHz: Double, referenceHz: Double): Double? {
+        if (measuredHz <= 0 || referenceHz <= 0) return null
+        val k = (1 + processing.value.timebasePpm * 1e-6) * measuredHz / referenceHz
+        val ppm = (k - 1) * 1e6
+        if (kotlin.math.abs(ppm) > 2000) return null
+        updateProcessing { it.copy(timebasePpm = ppm) }
+        appendLog(". time base calibrated: %+.3f ppm".format(java.util.Locale.ROOT, ppm))
+        return ppm
     }
 
     // The display choices survive a restart; analysis that costs time (FFT, decoders, math) starts off.
@@ -658,6 +674,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             averaging = prefs.getInt("averaging", d.averaging),
             fftWindow = prefs.getString("fftWindow", null)?.let { n -> FftWindow.entries.firstOrNull { it.name == n } } ?: d.fftWindow,
             measure = prefs.getBoolean("measure", d.measure),
+            timebasePpm = prefs.getString("timebasePpm", null)?.toDoubleOrNull() ?: d.timebasePpm,
         )
     }
 

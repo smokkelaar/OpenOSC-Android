@@ -108,6 +108,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:LIGHT OFF")
                 e.command("DEMO:I2C OFF")
                 e.command("DEMO:RAILS OFF")
+                e.command("DEMO:MAINS OFF")
             }
         }
     }
@@ -116,6 +117,8 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
         val k = kind
         val nominal = Units.parse(nominalText)
         val rails = org.openosc.core.analysis.PowerUp.parseRails(nominalText)
+        // The mains check's field holds the transformer's ratio, such as 230/12.
+        val setupNominal = if (k == CheckKind.MAINS) org.openosc.core.analysis.MainsQuality.parseRatio(nominalText) else nominal
         // The verdict comes first, so it stays in view in the short panel while measuring.
         if (k != null && armed) {
             val m = p?.measurements?.get(1)
@@ -168,6 +171,10 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                         }
                     }
                 }
+                CheckKind.MAINS -> {
+                    val t = p?.traces?.get(1)
+                    remember(p, nominalText) { org.openosc.core.analysis.MainsQuality.check(t?.samples(), t?.dt ?: 0.0, setupNominal) }
+                }
                 CheckKind.POWERUP -> {
                     val captured = status?.stopped == true
                     val a = p?.traces?.get(1)
@@ -194,7 +201,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 if (k == CheckKind.BOUNCE || k == CheckKind.CRANKING || k == CheckKind.POWERUP) {
                     ActionButton("Re-arm", Palette.ok) { e.single() }
                 } else {
-                    ActionButton("Set up again") { applyCheckSetup(e, Checks.setup(k, nominal, family, rails)) }
+                    ActionButton("Set up again") { applyCheckSetup(e, Checks.setup(k, setupNominal, family, rails)) }
                 }
                 ActionButton("Other check") {
                     armed = false
@@ -215,6 +222,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:LIGHT OFF")
                 e.command("DEMO:I2C OFF")
                 e.command("DEMO:RAILS OFF")
+                e.command("DEMO:MAINS OFF")
             }
             demoRc = false
             demoCar = null
@@ -232,7 +240,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             return@Panel
         }
         Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
-        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP) {
+        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP || k == CheckKind.MAINS) {
             OutlinedTextField(
                 value = nominalText,
                 onValueChange = { nominalText = it },
@@ -246,6 +254,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                             CheckKind.CABLE -> "Velocity factor (0.66 coax, 0.82 foam coax, 0.65 twisted pair)"
                             CheckKind.I2C -> "Pull-up resistor (optional), e.g. 4.7k"
                             CheckKind.POWERUP -> "Rail voltages (optional), e.g. 3.3/1.8"
+                            CheckKind.MAINS -> "Transformer ratio, mains over secondary, e.g. 230/12"
                             CheckKind.LIGHT -> "Dark level in volts (optional), if the covered sensor does not read 0 V"
                             else -> "Resistor (optional), e.g. 10k: gives C = τ/R"
                         },
@@ -287,6 +296,13 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:I2C $m")
             }
         }
+        if (demo && k == CheckKind.MAINS) {
+            val names = mapOf("CLEAN" to "Clean mains", "FLAT" to "Flat-topped", "BAD" to "Distorted, low frequency")
+            ChoiceRow("Demo 230/12 V transformer", names.keys.toList(), demoSignal ?: "", { names[it] ?: it }, Palette.ok) { m ->
+                demoSignal = m
+                e.command("DEMO:MAINS $m")
+            }
+        }
         if (demo && k == CheckKind.POWERUP) {
             val names = mapOf("GOOD" to "Good board", "DIP" to "Load starts too early", "OVER" to "Ringing 1.8 V regulator")
             ChoiceRow("Demo board (3.3 and 1.8 V)", names.keys.toList(), demoSignal ?: "", { names[it] ?: it }, Palette.ok) { m ->
@@ -319,7 +335,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             }
         }
         ActionButton(if (k == CheckKind.BOUNCE || k == CheckKind.CRANKING || k == CheckKind.POWERUP) "Arm" else "Set up the scope", Palette.ok) {
-            applyCheckSetup(e, Checks.setup(k, nominal, family, rails))
+            applyCheckSetup(e, Checks.setup(k, setupNominal, family, rails))
             armed = true
         }
     }
