@@ -164,6 +164,21 @@ class FirmwareEmulatorTest {
         engine.stop()
     }
 
+    /** SINGLE pressed on the meter while the app shows a stopped record: the new record replaces it. */
+    @Test
+    fun aSingleCaptureWhileStoppedIsFetched() = runBlocking {
+        val engine = ScopeEngine(tracedSession(), scope)
+        engine.start()
+        expect("a frame", 5000) { engine.frame.first { it != null } }
+        engine.stopAcquisition()
+        val first = expect("the stopped record", 8000) { engine.record.first { it != null } }!!
+        // The capture is over before the next status poll could see it run (the meter's own key).
+        engine.command("SING")
+        val second = expect("the single capture's record", 5000) { engine.record.first { it != null && it !== first } }!!
+        assertTrue(second.seq != first.seq, "a new record: ${first.seq} then ${second.seq}")
+        engine.stop()
+    }
+
     /** The Meter screen: the scope stream and the DMM's blocking operations on one link. */
     @Test
     fun meterAndScopeShareTheLink() = runBlocking {

@@ -345,6 +345,8 @@ class ScreenshotTour {
         settle(1500)
         shot("10e-scope-search")
         compose.onNodeWithText("Close").performClick()
+        // The glitch frames the search did not use would land in the jitter step's record.
+        en.command("DEMO:GLITCH 0")
         // Jitter: the demo's spread-spectrum clock, one capture.
         compose.onNodeWithText("Jitter").performScrollTo().performClick()
         compose.onNodeWithText("Spread-spectrum").performScrollTo().performClick()

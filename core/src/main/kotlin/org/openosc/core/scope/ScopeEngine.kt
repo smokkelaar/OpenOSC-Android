@@ -134,6 +134,8 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
     private var lastOverviewMs = 0L
     private var lastMeasMs = 0L
     private var lastSeq = -1L
+    private var deepFetchedSeq = -1L // ACQ:FRAM? when the stopped record was fetched (-1: not known).
+    private var lastSeqCheckMs = 0L
     private var deepFetched = false
     private var nanStreak = 0
     private var rolling = false
@@ -500,6 +502,13 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
                     windowDirty = true
                 } else {
                     delay(120)
+                    // A newer record while stopped: a single capture over between two status polls,
+                    // or SINGLE pressed on the meter itself. The frame sequence tells.
+                    if (deepFetchedSeq >= 0 && now() - lastSeqCheckMs > 400) {
+                        lastSeqCheckMs = now()
+                        val seq = session.query("ACQ:FRAM?")?.toDoubleOrNull()?.toLong()
+                        if (seq != null && seq > 0 && seq != deepFetchedSeq) deepFetched = false
+                    }
                 }
                 continue
             }
@@ -592,6 +601,8 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
 
     /** Stopped: the whole record, raw when it fits, for local zoom and pan. */
     private suspend fun deepFetch(): Boolean {
+        // The sequence first: a record that lands meanwhile is fetched once more, never missed.
+        deepFetchedSeq = session.query("ACQ:FRAM?")?.toDoubleOrNull()?.toLong() ?: -1L
         val rec = readRecord() ?: return false
         val enabled = _settings.value?.channels?.count { it.enabled } ?: 2
         val budget = deepFetchBudget / max(1, enabled)
