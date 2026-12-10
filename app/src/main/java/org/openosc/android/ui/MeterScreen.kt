@@ -69,6 +69,32 @@ fun MeterScreen(vm: AppViewModel) {
 
     Column(Modifier.fillMaxSize().background(Palette.background).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ScreenHeader("Multimeter", vm)
+        val parallel by vm.meterParallel.collectAsState()
+        val safe by vm.safeConnect.collectAsState()
+        val demo = (vm.connection.collectAsState().value as? org.openosc.android.Connection.Connected)?.demo == true
+        if (!demo && (!parallel || safe)) {
+            Column(
+                Modifier.fillMaxWidth().background(Palette.warn.copy(alpha = 0.12f), RoundedCornerShape(12.dp)).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("Multimeter is off", color = Palette.warn, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (safe) "The safe connection leaves the multimeter off. Turn the safe connection off on the connect screen to use it."
+                    else "Reading the multimeter while the scope runs needs the meter's parallel mode (SYST:PAR ON), which powers up the DMM next to the scope. " +
+                        "On a ZT703S powered from a phone this can restart the meter. If it does, share the log from Tools.",
+                    color = Palette.text,
+                    fontSize = 13.sp,
+                )
+                if (!safe) {
+                    androidx.compose.material3.Button(onClick = {
+                        vm.setMeterParallel(true)
+                        vm.meterNeeded(true)
+                    }) { Text("Turn on the multimeter") }
+                }
+            }
+        } else if (!demo) {
+            androidx.compose.material3.TextButton(onClick = { vm.setMeterParallel(false) }) { Text("Stop reading the multimeter") }
+        }
 
         // The reading.
         Column(
