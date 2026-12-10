@@ -156,7 +156,7 @@ object TdrCheck {
             if (gs > -0.9 && gs < 0.9) lines += CheckLine("Cable impedance ≈", "${(50 * (1 - gs) / (1 + gs)).roundToInt()} Ω with a 50 Ω source")
         }
         val res = r.resolutionM
-        lines += CheckLine("Resolution", Units.format(res, "m", 2) + " per sample" + if (avg != null) ", finer in the mean" else "")
+        lines += CheckLine("Resolution", Units.format(res, "m", 2) + " per sample" + if (res > 0.05 * length) " (ETS in Display gives finer steps)" else if (avg != null) ", finer in the mean" else "")
         val summary = "${Units.format(length, "m", 3)} to " + (if (r.end == End.OPEN) "an open end or a break" else "a short or a crushed spot") + "."
         return CheckResult(summary, Verdict.GOOD, lines)
     }

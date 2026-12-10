@@ -48,7 +48,7 @@ enum class CheckKind(val title: String, val hint: String) {
     ),
     CABLE(
         "Cable length (TDR)",
-        "The generator's square through a 50 Ω resistor into the cable; CH1 on the cable's input. The echo from the far end gives its length and whether it is open or shorted; the length is averaged over frames.",
+        "The generator's square through a 50 Ω resistor into the cable; CH1 on the cable's input. The echo from the far end gives its length and whether it is open or shorted; the length is averaged over frames, and ETS (Display) gives finer steps.",
     ),
     STEP(
         "RC step response",
