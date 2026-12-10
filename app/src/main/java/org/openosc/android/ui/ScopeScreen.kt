@@ -143,7 +143,7 @@ fun ScopeScreen(vm: AppViewModel) {
     }
 
     LaunchedEffect(view.meterOverlay, meter) {
-        if (view.meterOverlay) meter?.start()
+        if (view.meterOverlay && meter != null) vm.meterNeeded(false)
     }
 
     val s = settings

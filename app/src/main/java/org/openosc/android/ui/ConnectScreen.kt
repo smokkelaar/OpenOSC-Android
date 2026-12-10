@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -55,6 +56,12 @@ fun ConnectScreen(vm: AppViewModel) {
     val lastHost by vm.lastHost.collectAsState()
     var host by remember(lastHost) { mutableStateOf(lastHost) }
     val busy = connection is Connection.Connecting
+    val safe by vm.safeConnect.collectAsState()
+    val context = LocalContext.current
+    var shareNote by remember { mutableStateOf<String?>(null) }
+    fun shareLog() {
+        shareNote = shareBytes(context, "openosc-log-${stamp()}.txt", "text/plain", vm.logReport().toByteArray())
+    }
 
     Column(
         Modifier.fillMaxSize().background(Palette.background).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -84,10 +91,18 @@ fun ConnectScreen(vm: AppViewModel) {
             ) {
                 Text("Connection failed", color = Palette.bad, fontWeight = FontWeight.SemiBold)
                 Text(c.message, color = Palette.text, fontSize = 13.sp)
-                Row {
+                FlowRow {
                     if (vm.canRetry) TextButton(onClick = { vm.retry() }) { Text("Try again") }
+                    if (!safe) {
+                        TextButton(onClick = {
+                            vm.setSafeConnect(true)
+                            if (vm.canRetry) vm.retry()
+                        }) { Text("Try a safe connection") }
+                    }
+                    TextButton(onClick = { shareLog() }) { Text("Share log") }
                     TextButton(onClick = { vm.clearFailure() }) { Text("Dismiss") }
                 }
+                shareNote?.let { Text(it, color = Palette.warn, fontSize = 12.sp) }
             }
             else -> Unit
         }
@@ -99,6 +114,12 @@ fun ConnectScreen(vm: AppViewModel) {
                 fontSize = 13.sp,
             )
             Button(onClick = { vm.connectUsb() }, enabled = !busy) { Text("Connect over USB") }
+            SwitchRow("Safe connection (minimal traffic)", safe) { vm.setSafeConnect(it) }
+            Text(
+                "For a meter that drops the link or restarts while connected: small frames about 4 times a second, no multimeter next to the scope, no overview strip. Applies to USB, Wi-Fi and Bluetooth.",
+                color = Palette.textDim,
+                fontSize = 12.sp,
+            )
         }
 
         Card("Wi-Fi (wireless module)") {
