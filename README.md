@@ -99,6 +99,9 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Component tester: the generator drives the part through a sense resistor, both channels
   watch it, and the phone draws the V–I curve and names the part with its value (resistor,
   capacitor with series R, coil, diode or LED with its forward voltage).
+- Servo and ESC tester: 1.0–2.0 ms pulses (0.8–2.2 ms) from a slider, presets or a slow
+  sweep. The pulse table's width follows the repetition frequency, so the servo moves without
+  an upload or a gap in the pulses, with sub-microsecond steps.
 - A frequency sweep driven by the phone (log or linear, single or repeating) to look at
   filters, speakers and resonances on the scope.
 

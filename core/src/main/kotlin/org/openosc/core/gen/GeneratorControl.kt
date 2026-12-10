@@ -89,6 +89,55 @@ class GeneratorControl(private val session: ScpiSession, private val scope: Coro
         }
     }
 
+    private val fastFrequency = MutableStateFlow<Double?>(null)
+    private var fastJob: Job? = null
+
+    /**
+     * Sets the frequency without reading the state back; when values come faster than the
+     * meter takes them, only the newest is sent. For sliders and the servo tester's sweep.
+     */
+    fun setFrequencyFast(hz: Double) {
+        _state.value = _state.value.copy(frequency = hz)
+        if (fastJob == null) {
+            fastJob = scope.launch {
+                fastFrequency.collect { f -> if (f != null) session.command("SOUR:FREQ ${Units.scpi(f)}") }
+            }
+        }
+        fastFrequency.value = hz
+    }
+
+    private var servoJob: Job? = null
+    private val _servoSweep = MutableStateFlow(false)
+
+    /** True while the servo tester swings between 1 and 2 ms. */
+    val servoSweep: StateFlow<Boolean> = _servoSweep
+
+    /** Loads the servo tester's pulse table and starts it at [width] seconds. */
+    fun startServo(width: Double = ServoTester.CENTRE) {
+        stopServoSweep()
+        loadArb(ServoTester.table(), ServoTester.frequencyFor(width), play = true)
+    }
+
+    /** Swings the servo between 1 and 2 ms, a full swing every [period] seconds, until stopped. */
+    fun startServoSweep(period: Double = 4.0) {
+        stopServoSweep()
+        _servoSweep.value = true
+        servoJob = scope.launch {
+            val start = System.nanoTime()
+            while (true) {
+                val t = (System.nanoTime() - start) / 1e9
+                setFrequencyFast(ServoTester.frequencyFor(ServoTester.sweepWidth(t, period)))
+                delay(40)
+            }
+        }
+    }
+
+    fun stopServoSweep() {
+        servoJob?.cancel()
+        servoJob = null
+        _servoSweep.value = false
+    }
+
     private var sweepJob: Job? = null
     private val _sweep = MutableStateFlow<SweepProgress?>(null)
 

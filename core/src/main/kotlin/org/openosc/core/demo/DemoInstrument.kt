@@ -332,6 +332,18 @@ class DemoInstrument(
         val r = demoSense
         val a = FloatArray(n)
         val b = FloatArray(n)
+        if (part == "THRU" && genShape == "ARB" && arbCodes.isNotEmpty()) {
+            // Both probes on the generator playing its table (the servo tester's pulses, say).
+            val m = arbCodes.size
+            for (i in 0 until n) {
+                var x = ((t0 + i * dt) * genFreq) % 1.0
+                if (x < 0) x += 1.0
+                val v = arbCodes[(x * m).toInt().coerceIn(0, m - 1)] * 3.3 / 4000
+                a[i] = (v + 0.004 * random.nextGaussian()).toFloat()
+                b[i] = (v + 0.004 * random.nextGaussian()).toFloat()
+            }
+            return arrayOf(a, b)
+        }
         if (part == "FILTER" || part == "THRU") {
             // Butterworth: H = 1 / (1 − x² + j·x/Q), x = f/1 kHz, Q = 0.707. THRU: both probes on the generator.
             val x = genFreq / 1000.0

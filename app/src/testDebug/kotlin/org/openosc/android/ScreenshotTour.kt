@@ -242,6 +242,14 @@ class ScreenshotTour {
         settle(3000)
         compose.onNodeWithTag("component-curve").performScrollTo()
         shot("23-component-tester-diode")
+        // Servo tester: the pulse table on the generator, moved to 1.0 ms.
+        compose.onNodeWithText("Start at 1.5 ms (centre)").performScrollTo().performClick()
+        waitFor(8000, "the servo pulses") { vm.generator.value?.state?.value?.let { it.shape == org.openosc.core.gen.GenShape.ARB && it.output } == true }
+        compose.onNodeWithText("1.0 ms").performScrollTo().performClick()
+        settle(1000)
+        compose.onNodeWithText("Stop the pulses").performScrollTo()
+        settle(500)
+        shot("24-servo-tester")
     }
 
     @Test

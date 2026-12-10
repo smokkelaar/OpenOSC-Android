@@ -20,6 +20,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.openosc.android.AppViewModel
 import org.openosc.core.gen.GenShape
+import org.openosc.core.gen.GeneratorControl
+import org.openosc.core.gen.ServoTester
 import org.openosc.core.scope.Units
 
 @Composable
@@ -127,6 +131,9 @@ fun GeneratorScreen(vm: AppViewModel) {
         SectionTitle("Component tester")
         ComponentTester(vm, g)
 
+        SectionTitle("Servo and ESC tester")
+        ServoTesterSection(vm, g)
+
         SectionTitle("Frequency sweep from the phone")
         Text(
             "The phone steps the generator through a range while you watch the response on the scope (filters, speakers, resonances). For a measured gain and phase plot use the Bode tab.",
@@ -154,5 +161,71 @@ fun GeneratorScreen(vm: AppViewModel) {
             }
             if (a == null || b == null) Text("Enter both frequencies, for example 20 and 20k.", color = Palette.warn, fontSize = 12.sp)
         }
+    }
+}
+
+/**
+ * RC servo and ESC tester: the generator plays a pulse table whose width follows the
+ * repetition frequency, so the slider moves the servo without gaps in the pulses.
+ */
+@Composable
+private fun ServoTesterSection(vm: AppViewModel, g: GeneratorControl) {
+    val st by g.state.collectAsState()
+    val sweeping by g.servoSweep.collectAsState()
+    val connection by vm.connection.collectAsState()
+    val demo = (connection as? org.openosc.android.Connection.Connected)?.demo == true
+    var started by remember { mutableStateOf(false) }
+    Text(
+        "Signal to the servo's signal wire, the generator's ground to its ground, power from the servo's own battery or BEC. 3.3 V pulses, which most servos and ESCs take. An ESC arms at 1.0 ms (throttle off).",
+        color = Palette.textDim,
+        fontSize = 12.sp,
+    )
+    if (!started || st.shape != GenShape.ARB || !st.output) {
+        Row {
+            ActionButton("Start at 1.5 ms (centre)") {
+                g.startServo(ServoTester.CENTRE)
+                started = true
+                if (demo) vm.engine.value?.command("DEMO:PART THRU")
+            }
+            ActionButton("Start at 1.0 ms (ESC)") {
+                g.startServo(1.0e-3)
+                started = true
+                if (demo) vm.engine.value?.command("DEMO:PART THRU")
+            }
+        }
+        if (demo) Text("Demo: the pulses show on CH1 and CH2; the PWM check on the scope reads the position.", color = Palette.textDim, fontSize = 12.sp)
+        return
+    }
+    val width = ServoTester.widthAt(st.frequency)
+    Text(
+        "%.3f ms   %+d %%   frame %.1f ms".format(width * 1e3, ServoTester.position(width), 1e3 / st.frequency),
+        color = Palette.text,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 18.sp,
+    )
+    Slider(
+        value = (width * 1e3).toFloat().coerceIn(0.8f, 2.2f),
+        onValueChange = {
+            g.stopServoSweep()
+            g.setFrequencyFast(ServoTester.frequencyFor(it / 1e3))
+        },
+        valueRange = (ServoTester.MIN_WIDTH * 1e3).toFloat()..(ServoTester.MAX_WIDTH * 1e3).toFloat(),
+        colors = SliderDefaults.colors(thumbColor = Palette.accent, activeTrackColor = Palette.accent),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row {
+        for (w in listOf(1.0, 1.5, 2.0)) {
+            ActionButton("%.1f ms".format(w)) {
+                g.stopServoSweep()
+                g.setFrequencyFast(ServoTester.frequencyFor(w * 1e-3))
+            }
+        }
+    }
+    SwitchRow("Sweep 1–2 ms (a full swing every 4 s)", sweeping) { if (it) g.startServoSweep() else g.stopServoSweep() }
+    ActionButton("Stop the pulses", Palette.bad) {
+        g.stopServoSweep()
+        g.setOutput(false)
+        started = false
+        if (demo) vm.engine.value?.command("DEMO:PART OFF")
     }
 }
