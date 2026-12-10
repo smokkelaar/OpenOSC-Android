@@ -75,6 +75,10 @@ enum class CheckKind(val title: String, val hint: String, val car: Boolean = fal
         "Cable length (TDR)",
         "The generator's square through a 50 Ω resistor into the cable; CH1 on the cable's input. The echo from the far end gives its length and whether it is open or shorted; the length is averaged over frames, and ETS (Display) gives finer steps.",
     ),
+    MAINS(
+        "Mains quality (transformer)",
+        "Never put the probes on the mains: use a small mains transformer (an AC-output plug-in adapter, 9–12 V AC) on CH1 and enter its ratio, e.g. 230/12. Gives the frequency, voltage, crest factor and harmonics against EN 50160.",
+    ),
     POWERUP(
         "Power-up of supply rails",
         "CH1 on the first rail and CH2 on a second one (optional), both grounds on the board's ground, then switch the board on: the capture starts as CH1 rises. Enter the rail voltages, e.g. 3.3/1.8, to check the levels too.",
@@ -132,6 +136,11 @@ object Checks {
             ac = false, voltsPerDiv = 2.0, secondsPerDiv = 0.2, triggerLevel = 11.0, triggerRising = false,
             single = true, triggerPositionPercent = 10.0, offset = -8.0,
         )
+        // Ten cycles of 50 Hz on screen; the transformer's peak (17 V for 230/12) within four divisions.
+        CheckKind.MAINS -> {
+            val peak = 325.0 / (nominal ?: 19.17)
+            CheckSetup(ac = true, voltsPerDiv = ceil125(peak * 1.15 / 4), secondsPerDiv = 20e-3, triggerLevel = 0.0)
+        }
         // 0 V three divisions down and room for the highest rail with 30 % overshoot; 10 ms on screen.
         CheckKind.POWERUP -> {
             val top = rails.filterNotNull().maxOrNull() ?: 5.0
