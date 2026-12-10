@@ -69,7 +69,7 @@ void usage() {
         "  --reenumerate-ms N     time the instrument is gone after a profile change or DROP (default 1500)\n"
         "  --drop-after-ms N      drop the link N ms after each connect (link drop test)\n"
         "  --ch1 \"SPEC\" --ch2 \"SPEC\"  input signals, e.g. \"SINE 1000 1 0\" (see README)\n"
-        "  --zt706s               not yet: the emulator is built as the ZT703S\n"
+        "  --zt706s               the board is chosen at build time: OPENOSC_BOARD=706 build.sh\n"
         "  --storage DIR|none     the meter's files (MMEM): DIR stands in for /openosc (default: a new\n"
         "                         temporary folder with example files; none: no volume)\n"
         "  --trace                log commands, replies and frames to stderr\n");

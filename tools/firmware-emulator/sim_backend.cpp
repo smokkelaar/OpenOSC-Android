@@ -27,6 +27,11 @@
 
 namespace emu {
 namespace {
+// The board the engine was built for (OPENOSC_BOARD): the ZT706S plays its generator on a serial module.
+constexpr bool ModuleGenerator = board::Current::Features.generator == board::GeneratorDriver::SerialModule;
+} // namespace
+
+namespace {
 constexpr double Pi = 3.14159265358979323846;
 // The ADC's own noise, in codes (rms), on top of what the signal carries.
 constexpr double AdcNoiseCodes = 0.35;
@@ -113,8 +118,9 @@ void SimBackend::restart() {
     stats_ = Stats{};
     generator_ = generator::Snapshot{};
     generator_.requested = generator::Settings{};
-    generator_.timerHz = 200000000;
-    generator::OutputPlan::calculate(generator_.requested, generator_.timerHz, generator_.applied);
+    // The ZT703S's DAC timer at the remote's 200 MHz profile; 0 on the ZT706S (its module has no DAC).
+    generator_.timerHz = ModuleGenerator ? 0 : 200000000;
+    if (!ModuleGenerator) generator::OutputPlan::calculate(generator_.requested, generator_.timerHz, generator_.applied);
     generator_.status = DataStatus::Ok;
     configValid_ = plan(request_, config_);
     arm(nowMs_);
@@ -213,8 +219,13 @@ void SimBackend::arm(uint32_t nowMs) {
 double SimBackend::generatorVolts(double t) const {
     if (!generator_.enabled) return 0;
     const auto &s = generator_.requested;
-    const auto codes = generator::Levels::codes(s);
-    const double low = codes.minimum * 3.3 / 4095, high = codes.maximum * 3.3 / 4095;
+    double low, high;
+    if (ModuleGenerator) { // Nominal: the amplitude peak to peak around 0 V (the module's real levels are not established).
+        low = -s.amplitudeMillivolts / 2000.0; high = -low;
+    } else {
+        const auto codes = generator::Levels::codes(s);
+        low = codes.minimum * 3.3 / 4095; high = codes.maximum * 3.3 / 4095;
+    }
     const double hz = generator_.applied.actualHz.value() > 0 ? generator_.applied.actualHz.value() : s.frequencyHz.value();
     const double p = fraction(t * hz), mid = (low + high) / 2, half = (high - low) / 2, duty = s.dutyPermille / 1000.0;
     switch (s.shape) {
@@ -480,7 +491,8 @@ const char *SimBackend::version() const { return OPENOSC_VERSION; }
 bool SimBackend::configureGenerator(const generator::Settings &settings) {
     if (!settings.valid()) return false;
     generator::OutputPlan applied;
-    if (!generator::OutputPlan::calculate(settings, generator_.timerHz, applied)) return false;
+    // The ZT706S module: the engine already checked the setting with ModuleCapabilities::accepts.
+    if (!ModuleGenerator && !generator::OutputPlan::calculate(settings, generator_.timerHz, applied)) return false;
     generator_.requested = settings; generator_.applied = applied;
     generator_.status = DataStatus::Busy; generatorSettleMs_ = nowMs_ + 120;
     if (configValid_) plan(request_, config_);

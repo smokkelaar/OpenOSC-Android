@@ -20,7 +20,7 @@ analog world and the hardware drivers are simulated:
 | Link | One host at a time, about 900 kB/s of replies (USB full speed CDC), one 512-byte transfer a pass. `SYST:MODE` to another profile drops the link and the device comes back 1.5 s later as the other profile (USB re-enumeration). `SYST:PAR ON` keeps the profile. |
 
 Not emulated: the hardware faults themselves (the USB restart on the Meter screen), Bode and the
-other menus (`BODE:CONT`, `DISP:CONT`: -113), the decoder, calibration, interleave, the ZT706S.
+other menus (`BODE:CONT`, `DISP:CONT`: -113), the decoder, calibration, interleave.
 Like the meter, the emulator refuses to select temperature by remote (`DMM:CONF:TEMP` gives -221).
 
 ## Build
@@ -32,6 +32,11 @@ cmake -S tools/firmware-emulator -B build/emu -DOPENOSC_FIRMWARE=/path/to/openos
 ```
 
 It needs a C++17 compiler, CMake and git; Linux or macOS (POSIX sockets).
+
+The board is chosen when building: `OPENOSC_BOARD=706 tools/firmware-emulator/build.sh build/emu-706`
+builds the ZT706S (`MODEL=ZT706S`, `GEN=SERIAL`: the generator module sets volts with the
+firmware's `ModuleCapabilities`, the DMM counts to 66000). The module's output is drawn as the
+amplitude peak to peak around 0 V, a nominal guess: its real levels are not established.
 
 ## Run
 
@@ -85,7 +90,8 @@ and runs them; locally:
 OPENOSC_EMULATOR=$(tools/firmware-emulator/build.sh) ./gradlew -p core test --tests '*FirmwareEmulatorTest'
 ```
 
-Without `OPENOSC_EMULATOR` the tests are skipped.
+Without `OPENOSC_EMULATOR` the tests are skipped. `Zt706sEmulatorTest` does the same with
+`OPENOSC_EMULATOR_706` (the ZT706S build: the generator in volts, the 66000-count DMM).
 
 ## License
 

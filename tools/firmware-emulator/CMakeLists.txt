@@ -26,7 +26,7 @@ set(FIRMWARE_SOURCES
   src/data/decimal.cpp src/data/units.cpp src/decode/settings.cpp
   src/measurement/dmm/function.cpp src/measurement/dmm/ranges.cpp src/measurement/dmm/thermocouple.cpp
   src/measurement/dmm/decoder.cpp src/measurement/dmm/packet.cpp
-  src/generator/waveform.cpp src/ui/scope/screen_readouts.cpp
+  src/generator/waveform.cpp src/generator/module_wave.cpp src/generator/frame_codec.cpp src/ui/scope/screen_readouts.cpp
   src/acquisition/signal_band.cpp src/acquisition/measurements.cpp src/acquisition/frame.cpp
   src/acquisition/record_readouts.cpp src/acquisition/trigger_settings.cpp src/acquisition/analysis.cpp
   src/acquisition/record_moments.cpp src/acquisition/tone_estimate.cpp
