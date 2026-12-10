@@ -114,7 +114,11 @@ fun PhoneSweepPanel(vm: AppViewModel) {
 
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val mic = if (granted) MicToneMeter.open(context) else null
-        if (mic != null) launch(false, mic) else note = "The acoustic sweep needs the microphone."
+        if (mic != null) {
+            launch(false, mic)
+        } else {
+            note = "The acoustic sweep needs the microphone."
+        }
     }
 
     fun start(calibrate: Boolean) {
