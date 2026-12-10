@@ -95,6 +95,17 @@ fun ScopeScreen(vm: AppViewModel) {
     val meterReading by (meter?.reading ?: MutableStateFlow(null)).collectAsState()
     var panel by remember { mutableStateOf<ScopePanel?>(null) }
     var logAxis by remember { mutableStateOf(true) }
+    // The waterfall keeps the spectra of live frames (not of history or a frozen frame).
+    var waterfallOn by rememberSaveable { mutableStateOf(false) }
+    val waterfall = remember { org.openosc.core.analysis.Waterfall() }
+    var waterfallVersion by remember { mutableStateOf(0L) }
+    LaunchedEffect(live?.spectrum, waterfallOn, logAxis) {
+        val sp = live?.spectrum
+        if (waterfallOn && sp != null && frozen == null) {
+            waterfall.add(sp, logAxis)
+            waterfallVersion = waterfall.version
+        }
+    }
     val zoomAcc = remember { floatArrayOf(1f) }
     val plotLayer = rememberGraphicsLayer()
     val uiScope = rememberCoroutineScope()
@@ -283,6 +294,12 @@ fun ScopeScreen(vm: AppViewModel) {
                     logAxis = logAxis,
                     modifier = Modifier.fillMaxWidth().height(150.dp).padding(horizontal = 4.dp),
                 )
+                if (waterfallOn) {
+                    WaterfallView(
+                        waterfall, waterfallVersion,
+                        modifier = Modifier.fillMaxWidth().height(130.dp).padding(horizontal = 4.dp).testTag("waterfall"),
+                    )
+                }
             }
         }
     }
@@ -297,7 +314,11 @@ fun ScopeScreen(vm: AppViewModel) {
                         ScopePanel.CH2 -> ChannelPanel(vm, 2, s) { panel = null }
                         ScopePanel.TRIG -> TriggerPanel(vm, s, st, processed) { panel = null }
                         ScopePanel.MATH -> MathPanel(vm, mathAuto) { panel = null }
-                        ScopePanel.FFT -> FftPanel(vm, logAxis, { logAxis = it }) { panel = null }
+                        ScopePanel.FFT -> FftPanel(vm, logAxis, { logAxis = it }, waterfallOn, { on ->
+                            waterfallOn = on
+                            waterfall.clear()
+                            waterfallVersion = waterfall.version
+                        }) { panel = null }
                         ScopePanel.DECODE -> DecodePanel(vm, processed) { panel = null }
                         ScopePanel.CURSOR -> CursorPanel(vm) { panel = null }
                         ScopePanel.MEAS -> MeasurePanel(vm, processed) { panel = null }
@@ -578,7 +599,7 @@ private fun MathPanel(vm: AppViewModel, mathAuto: Double, onClose: () -> Unit) {
 }
 
 @Composable
-private fun FftPanel(vm: AppViewModel, logAxis: Boolean, onLog: (Boolean) -> Unit, onClose: () -> Unit) {
+private fun FftPanel(vm: AppViewModel, logAxis: Boolean, onLog: (Boolean) -> Unit, waterfall: Boolean, onWaterfall: (Boolean) -> Unit, onClose: () -> Unit) {
     val processing by vm.processing.collectAsState()
     Panel("Spectrum (FFT on the phone)", onClose) {
         ChoiceRow("Source", listOf(0, 1, 2, MATH_CHANNEL), processing.fftChannel, { if (it == 0) "Off" else chName(it) }) { ch ->
@@ -586,6 +607,7 @@ private fun FftPanel(vm: AppViewModel, logAxis: Boolean, onLog: (Boolean) -> Uni
         }
         ChoiceRow("Window", FftWindow.entries.toList(), processing.fftWindow, { it.label }) { w -> vm.updateProcessing { it.copy(fftWindow = w) } }
         SwitchRow("Logarithmic frequency axis", logAxis, onLog)
+        SwitchRow("Waterfall: the spectrum over time", waterfall, onWaterfall)
         Text("Uses every fetched sample (up to the resolution set under Display), not the meter's 2K-point FFT. Flat top gives the most accurate levels.", color = Palette.textDim, fontSize = 12.sp)
     }
 }

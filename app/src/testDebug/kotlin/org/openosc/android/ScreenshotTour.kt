@@ -154,6 +154,23 @@ class ScreenshotTour {
         shot("08-scope-hunt")
         vm.showFinding(null)
         vm.setHunt(vm.hunt.value.copy(enabled = false))
+        compose.onNodeWithText("Close").performClick()
+        // Waterfall: the generator (through the demo's thru connection on CH1) steps up in frequency.
+        vm.updateProcessing { it.copy(fftChannel = 1) }
+        compose.onNodeWithText("FFT").performScrollTo().performClick()
+        compose.onNodeWithText("Waterfall: the spectrum over time").performScrollTo().performClick()
+        compose.onNodeWithText("Close").performClick()
+        val eng = vm.engine.value!!
+        eng.command("DEMO:PART THRU,1000")
+        eng.command("OUTP ON")
+        for (k in 0 until 40) {
+            eng.command("SOUR:FREQ ${2000 + k * 500}")
+            settle(250)
+        }
+        compose.onNodeWithTag("waterfall").assertExists()
+        shot("09-scope-waterfall")
+        eng.command("DEMO:PART OFF")
+        vm.updateProcessing { it.copy(fftChannel = 0) }
     }
 
     @Test

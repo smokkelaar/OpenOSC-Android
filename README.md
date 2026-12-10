@@ -22,7 +22,8 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - 19 measurements per channel on every sample (frequency, Vpp, RMS, duty, rise/fall,
   overshoot, …) plus CH1→CH2 delay and phase.
 - Math channel: A+B, A−B, A×B (power), A÷B, integrate, derive, invert.
-- FFT with five windows, harmonic markers, THD and SINAD.
+- FFT with five windows, harmonic markers, THD and SINAD, and a waterfall of the spectrum
+  over time (for drifting oscillators, spread-spectrum clocks, motor and fan noise).
 - Protocol decoding of UART (with automatic baud-rate detection), I²C, SPI, 1-Wire and NEC
   infrared remotes, drawn as a lane under the trace.
 - CAN (classic, 11- and 29-bit identifiers) with the bit rate detected, bit stuffing
