@@ -132,6 +132,8 @@ class ScreenshotTour {
         settle(2500)
         shot("04-scope-checks")
         compose.onNodeWithText("Close").performClick()
+        // One-channel checks turn CH2 off; the eye and the CAN bus are on CH2.
+        vm.engine.value?.setChannelEnabled(2, true)
         compose.onNodeWithText("Eye").performScrollTo().performClick()
         compose.onAllNodesWithText("CH2").onLast().performClick()
         settle(2500)
@@ -148,6 +150,7 @@ class ScreenshotTour {
         settle(1500)
         shot("06-scope-step")
         compose.onNodeWithText("Close").performClick()
+        vm.engine.value?.setChannelEnabled(2, true)
         // CAN on the demo's CH2: the decoder lane under the trace and the frame list.
         compose.onNodeWithText("Decode").performScrollTo().performClick()
         compose.onAllNodesWithText("CAN").onLast().performScrollTo().performClick()
@@ -241,6 +244,33 @@ class ScreenshotTour {
         waitFor(15000, "the mains verdict") { compose.onAllNodesWithText("Crest factor").fetchSemanticsNodes().isNotEmpty() }
         settle(2000)
         shot("10h-scope-mains")
+        // A brushless motor with a shorted turn in phase A.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Brushless motor (back-EMF)").performScrollTo().performClick()
+        compose.onNodeWithText("Shorted turn").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("14")
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the motor verdict") { compose.onAllNodesWithText("phase A is weakest", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10i-scope-motor")
+        // Pulse test of a coil that saturates.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Coil saturation (pulse test)").performScrollTo().performClick()
+        compose.onNodeWithText("Coil that saturates").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("0.1/12")
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(15000, "the coil verdict") { compose.onAllNodesWithText("L halved at").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10j-scope-coil")
+        // Battery internal resistance: the demo cell's load goes on and off while the scope rolls.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Battery internal resistance").performScrollTo().performClick()
+        compose.onNodeWithText("2.2 Ω load switched on and off").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("2.2/3.9")
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(25000, "the battery reading") { compose.onAllNodesWithText("Ohmic (load on)").fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10k-scope-battery")
         compose.onNodeWithText("Close").performClick()
         // Search: one capture with a glitch on the 1 kHz sine; pulses above 1.5 V find it.
         val en = vm.engine.value!!

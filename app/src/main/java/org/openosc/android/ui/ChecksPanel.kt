@@ -50,6 +50,8 @@ fun verdictColor(v: Verdict): Color = when (v) {
 private fun applyCheckSetup(e: ScopeEngine, s: CheckSetup) {
     e.setChannelEnabled(1, true)
     e.setCoupling(1, s.ac)
+    // One-channel checks: CH2 off halves the data per frame (faster over Bluetooth) and clears the plot.
+    if (!s.both) e.setChannelEnabled(2, false)
     if (s.auto) {
         e.autoSetup()
         return
@@ -109,6 +111,9 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:I2C OFF")
                 e.command("DEMO:RAILS OFF")
                 e.command("DEMO:MAINS OFF")
+                e.command("DEMO:MOTOR OFF")
+                e.command("DEMO:COIL OFF")
+                e.command("DEMO:BATTERY OFF")
             }
         }
     }
@@ -118,7 +123,12 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
         val nominal = Units.parse(nominalText)
         val rails = org.openosc.core.analysis.PowerUp.parseRails(nominalText)
         // The mains check's field holds the transformer's ratio, such as 230/12.
-        val setupNominal = if (k == CheckKind.MAINS) org.openosc.core.analysis.MainsQuality.parseRatio(nominalText) else nominal
+        val setupNominal = when (k) {
+            CheckKind.MAINS -> org.openosc.core.analysis.MainsQuality.parseRatio(nominalText)
+            // The battery check's field is "load/voltage": the voltage sets V/div.
+            CheckKind.BATTERY -> org.openosc.core.analysis.BatteryIr.parse(nominalText).second
+            else -> nominal
+        }
         // The verdict comes first, so it stays in view in the short panel while measuring.
         if (k != null && armed) {
             val m = p?.measurements?.get(1)
@@ -170,6 +180,24 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                             org.openosc.core.analysis.CarChecks.cranking(t?.samples(), t?.dt ?: 0.0, nominal?.toInt())
                         }
                     }
+                }
+                CheckKind.BATTERY -> {
+                    val t = p?.traces?.get(1)
+                    remember(p, nominalText) {
+                        org.openosc.core.analysis.BatteryIr.check(t?.samples(), t?.dt ?: 0.0, org.openosc.core.analysis.BatteryIr.parse(nominalText).first)
+                    }
+                }
+                CheckKind.COIL -> {
+                    val t = p?.traces?.get(1)
+                    remember(p, nominalText) {
+                        val (shunt, supply) = org.openosc.core.analysis.CoilSaturation.parse(nominalText)
+                        org.openosc.core.analysis.CoilSaturation.check(t?.samples(), t?.dt ?: 0.0, shunt, supply)
+                    }
+                }
+                CheckKind.MOTOR -> {
+                    val a = p?.traces?.get(1)
+                    val b = p?.traces?.get(2)
+                    remember(p, nominal) { org.openosc.core.analysis.MotorCheck.check(a?.samples(), b?.samples(), a?.dt ?: 0.0, nominal?.toInt()) }
                 }
                 CheckKind.MAINS -> {
                     val t = p?.traces?.get(1)
@@ -223,14 +251,17 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:I2C OFF")
                 e.command("DEMO:RAILS OFF")
                 e.command("DEMO:MAINS OFF")
+                e.command("DEMO:MOTOR OFF")
+                e.command("DEMO:COIL OFF")
+                e.command("DEMO:BATTERY OFF")
             }
             demoRc = false
             demoCar = null
             demoSignal = null
         }
-        // Two groups, so the list stays short enough to find a job at a glance.
-        for ((group, kinds) in CheckKind.entries.groupBy { it.car }.toSortedMap()) {
-            Text(if (group) "Car and engine" else "Electronics", color = Palette.textDim, fontSize = 12.sp)
+        // In groups, so the list stays easy to scan.
+        for ((group, kinds) in CheckKind.entries.groupBy { it.group }.toSortedMap()) {
+            Text(group.label, color = Palette.textDim, fontSize = 12.sp)
             FlowRow {
                 for (c in kinds) Choice(c.title, c == kind) { pick(c) }
             }
@@ -240,7 +271,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             return@Panel
         }
         Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
-        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP || k == CheckKind.MAINS) {
+        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP || k == CheckKind.MAINS || k == CheckKind.MOTOR || k == CheckKind.COIL || k == CheckKind.BATTERY) {
             OutlinedTextField(
                 value = nominalText,
                 onValueChange = { nominalText = it },
@@ -255,6 +286,9 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                             CheckKind.I2C -> "Pull-up resistor (optional), e.g. 4.7k"
                             CheckKind.POWERUP -> "Rail voltages (optional), e.g. 3.3/1.8"
                             CheckKind.MAINS -> "Transformer ratio, mains over secondary, e.g. 230/12"
+                            CheckKind.MOTOR -> "Magnet poles, e.g. 14 (12N14P)"
+                            CheckKind.COIL -> "Shunt and supply, e.g. 0.1/12"
+                            CheckKind.BATTERY -> "Load resistor and battery voltage, e.g. 2.2/3.7"
                             CheckKind.LIGHT -> "Dark level in volts (optional), if the covered sensor does not read 0 V"
                             else -> "Resistor (optional), e.g. 10k: gives C = τ/R"
                         },
@@ -294,6 +328,42 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             ChoiceRow("Demo bus (100 kHz, 200 pF)", names.keys.toList(), demoSignal ?: "", { names[it] ?: it }, Palette.ok) { m ->
                 demoSignal = m
                 e.command("DEMO:I2C $m")
+            }
+        }
+        if (k == CheckKind.COIL) {
+            val gen by vm.generator.collectAsState()
+            ActionButton("Generator: 1 kHz pulses, 3 % duty") {
+                gen?.let { g ->
+                    g.setShape(org.openosc.core.gen.GenShape.SQUARE)
+                    g.setFrequency(1000.0)
+                    g.setDuty(3.0)
+                    g.setOutput(true)
+                }
+            }
+            Text(
+                "30 µs pulses. Start with the supply low and a short pulse; raise them until the ramp bends. " +
+                    "The MOSFET, the shunt and the supply must take the peak current.",
+                color = Palette.textDim, fontSize = 12.sp,
+            )
+            if (demo) {
+                val names = mapOf("GOOD" to "Coil that holds", "SAT" to "Coil that saturates")
+                ChoiceRow("Demo 100 µH coil on 12 V, 0.1 Ω shunt", names.keys.toList(), demoSignal ?: "", { names[it] ?: it }, Palette.ok) { m ->
+                    demoSignal = m
+                    e.command("DEMO:COIL $m")
+                }
+            }
+        }
+        if (demo && k == CheckKind.BATTERY) {
+            ChoiceRow("Demo 18650 cell", listOf("ON"), demoSignal ?: "", { "2.2 Ω load switched on and off" }, Palette.ok) { m ->
+                demoSignal = m
+                e.command("DEMO:BATTERY $m")
+            }
+        }
+        if (demo && k == CheckKind.MOTOR) {
+            val names = mapOf("GOOD" to "Healthy motor", "SHORT" to "Shorted turn")
+            ChoiceRow("Demo motor (14 poles, 3000 rpm)", names.keys.toList(), demoSignal ?: "", { names[it] ?: it }, Palette.ok) { m ->
+                demoSignal = m
+                e.command("DEMO:MOTOR $m")
             }
         }
         if (demo && k == CheckKind.MAINS) {

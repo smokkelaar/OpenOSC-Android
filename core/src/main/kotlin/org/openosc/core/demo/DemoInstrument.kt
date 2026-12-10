@@ -158,6 +158,15 @@ class DemoInstrument(
     // CH1 and CH2 on a board's 3.3 and 1.8 V rails as it is switched on (DEMO:RAILS GOOD|DIP|OVER|OFF).
     private var rails = "OFF"
 
+    // CH1 on an 18650 cell with a 2.2 Ω load switched on and off (DEMO:BATTERY ON|OFF).
+    private var battery = false
+
+    // CH1 on the shunt of a coil pulse tester (DEMO:COIL GOOD|SAT|OFF).
+    private var coil = "OFF"
+
+    // CH1 and CH2 on a brushless motor's phases A and B against C (DEMO:MOTOR GOOD|SHORT|OFF).
+    private var motor = "OFF"
+
     // CH1 on a 230/12 V mains transformer (DEMO:MAINS CLEAN|FLAT|BAD|OFF).
     private var mains = "OFF"
 
@@ -311,7 +320,13 @@ class DemoInstrument(
     private fun yinc(ch: Int) = chScale[ch - 1] * 3.0 / 80.0
 
     private fun signal(ch: Int, t: Double, phase: Double): Double = when (ch) {
-        1 -> if (mains != "OFF") {
+        1 -> if (battery) {
+            org.openosc.core.analysis.BatteryIr.demoCell(t + clock() / 1e9) + 0.02 * random.nextGaussian()
+        } else if (coil != "OFF") {
+            org.openosc.core.analysis.CoilSaturation.demoShunt(coil, t) + 0.003 * random.nextGaussian()
+        } else if (motor != "OFF") {
+            org.openosc.core.analysis.MotorCheck.demoLine(motor, 1, t) + 0.02 * random.nextGaussian()
+        } else if (mains != "OFF") {
             org.openosc.core.analysis.MainsQuality.demoMains(mains, t + phase / (2 * PI * 50.0)) + 0.02 * random.nextGaussian()
         } else if (demoClock != "OFF") {
             org.openosc.core.analysis.Timing.demoClock(demoClock, t) + 0.01 * random.nextGaussian()
@@ -325,7 +340,9 @@ class DemoInstrument(
             val w = 2 * PI * signalFrequency1
             1.0 * sin(w * t + phase) + 0.05 * sin(3 * w * t + 3 * phase) + 0.01 * random.nextGaussian()
         }
-        else -> if (rails != "OFF") {
+        else -> if (motor != "OFF") {
+            org.openosc.core.analysis.MotorCheck.demoLine(motor, 2, t) + 0.02 * random.nextGaussian()
+        } else if (rails != "OFF") {
             org.openosc.core.analysis.PowerUp.demoRail(rails, 2, t) + 0.01 * random.nextGaussian()
         } else if (busBits.isNotEmpty()) busLevel(t, phase) else {
             val period = 1.0 / signalFrequency2
@@ -914,6 +931,9 @@ class DemoInstrument(
             "SOUR:ARB:POIN" -> reply(arbCodes.size.toString())
             "DEMO:SIG2" -> if (query) reply(sig2) else setBus(arg.trim().uppercase())
             "DEMO:I2C" -> if (query) reply(num(i2cPullUp)) else i2cPullUp = arg.trim().toDoubleOrNull()?.coerceIn(100.0, 1e6) ?: 0.0
+            "DEMO:BATTERY" -> if (query) reply(if (battery) "ON" else "OFF") else battery = arg.trim().uppercase() == "ON"
+            "DEMO:COIL" -> if (query) reply(coil) else coil = arg.trim().uppercase().takeIf { it in listOf("GOOD", "SAT") } ?: "OFF"
+            "DEMO:MOTOR" -> if (query) reply(motor) else motor = arg.trim().uppercase().takeIf { it in listOf("GOOD", "SHORT") } ?: "OFF"
             "DEMO:MAINS" -> if (query) reply(mains) else mains = arg.trim().uppercase().takeIf { it in listOf("CLEAN", "FLAT", "BAD") } ?: "OFF"
             "DEMO:CLOCK" -> if (query) reply(demoClock) else demoClock = arg.trim().uppercase().takeIf { it in listOf("SSC", "PJ", "CLEAN") } ?: "OFF"
             "DEMO:RAILS" -> if (query) reply(rails) else rails = arg.trim().uppercase().takeIf { it in listOf("GOOD", "DIP", "OVER") } ?: "OFF"
