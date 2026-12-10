@@ -143,10 +143,13 @@ class ScreenshotTour {
         vm.updateProcessing { it.copy(decoder = null) }
         vm.engine.value?.command("DEMO:SIG2 PWM")
         vm.engine.value?.setTriggerSource(1)
+        vm.engine.value?.setTimeScale(1e-3)
+        vm.engine.value?.setTriggerPosition(50.0)
+        settle(800)
         compose.onNodeWithText("History & hunt").performScrollTo().performClick()
         compose.onNodeWithText("Hunt for odd frames").performScrollTo().performClick()
         waitFor(15000, "the hunter to learn") { vm.huntState.value.learning >= 1.0 && vm.huntState.value.checked > 30 }
-        vm.engine.value?.command("DEMO:GLITCH 1")
+        vm.engine.value?.command("DEMO:GLITCH 3")
         waitFor(8000, "an odd frame") { vm.huntState.value.findings.isNotEmpty() }
         vm.showFinding(vm.huntState.value.findings.first())
         compose.onNodeWithTag("hunt-status").performScrollTo()
