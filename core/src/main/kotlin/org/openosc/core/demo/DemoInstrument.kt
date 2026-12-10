@@ -445,7 +445,7 @@ class DemoInstrument(
             phase[1] = 0.0
             phase[0] = (wall * 2 * PI * 0.21) % (2 * PI)
         }
-        return Array(2) { c ->
+        val out = Array(2) { c ->
             val ch = c + 1
             val ac = chAc[c]
             FloatArray(n) { i ->
@@ -455,7 +455,18 @@ class DemoInstrument(
                 v.toFloat()
             }
         }
+        if (glitchFrames > 0) {
+            // A short dropout on CH1 somewhere in the right half of the screen.
+            glitchFrames--
+            val at = n / 2 + random.nextInt(n / 3)
+            val len = (n / 400).coerceAtLeast(3)
+            for (i in at until minOf(n, at + len)) out[0][i] = (out[0][i] * 0.15f)
+        }
+        return out
     }
+
+    /** DEMO:GLITCH n: the next n frames carry a dropout on CH1 (for the odd-frame hunter). */
+    private var glitchFrames = 0
 
     private fun currentRecord(): Array<FloatArray> {
         val h = held
@@ -793,6 +804,7 @@ class DemoInstrument(
             }
             "SOUR:ARB:POIN" -> reply(arbCodes.size.toString())
             "DEMO:SIG2" -> if (query) reply(sig2) else setBus(arg.trim().uppercase())
+            "DEMO:GLITCH" -> if (query) reply(glitchFrames.toString()) else glitchFrames = arg.trim().toIntOrNull()?.coerceIn(0, 100) ?: 1
             "DEMO:PART" -> if (query) reply(demoPart ?: "OFF") else {
                 val parts = arg.split(',').map { it.trim().uppercase() }
                 demoPart = parts[0].takeIf { it in listOf("RES", "CAP", "IND", "DIODE", "SPEAKER", "FILTER", "THRU") }

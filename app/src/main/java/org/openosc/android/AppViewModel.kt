@@ -99,6 +99,13 @@ data class MaskOptions(
 
 data class MaskStats(val tested: Int = 0, val failed: Int = 0, val lastFailAtMs: Long? = null, val last: MaskResult? = null)
 
+/** The odd-frame hunter: no reference needed, it learns what normal frames look like. */
+data class HuntOptions(val enabled: Boolean = false, val sensitivity: Double = 6.0, val stopOnFind: Boolean = false, val beep: Boolean = true)
+
+data class HuntFinding(val anomaly: org.openosc.core.analysis.Anomaly, val frame: Frame)
+
+data class HuntState(val checked: Int = 0, val learning: Double = 0.0, val relearned: Int = 0, val findings: List<HuntFinding> = emptyList())
+
 /** A measurement followed over time. */
 data class TrendTarget(val channel: Int, val measurement: Measurement)
 
@@ -154,6 +161,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Pass/fail against the REF waveform. */
     val mask = MutableStateFlow(MaskOptions())
     val maskStats = MutableStateFlow(MaskStats())
+    val hunt = MutableStateFlow(HuntOptions())
+    val huntState = MutableStateFlow(HuntState())
+    private val hunter = org.openosc.core.analysis.AnomalyHunter()
+    private var huntSettings: Any? = null
 
     /** One measurement followed over time, with phone timestamps. */
     val trendTarget = MutableStateFlow<TrendTarget?>(null)
@@ -264,6 +275,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
+        val h = hunt.value
+        if (h.enabled && f.kind == FrameKind.WAVE) {
+            // Any change of the scope's settings is a new normal: learn again.
+            if (settings != huntSettings) {
+                huntSettings = settings
+                hunter.reset()
+            }
+            hunter.sensitivity = h.sensitivity
+            val a = hunter.offer(f.seq, p.traces, p.measurements)
+            val st = huntState.value
+            huntState.value = st.copy(
+                checked = hunter.checked,
+                learning = hunter.learnProgress,
+                relearned = hunter.relearned,
+                findings = if (a != null) (listOf(HuntFinding(a, f)) + st.findings).take(HUNT_FINDINGS) else st.findings,
+            )
+            if (a != null) {
+                appendLog(". odd frame: ${a.text}")
+                if (h.beep) assistant.alert()
+                if (h.stopOnFind) _engine.value?.stopAcquisition()
+            }
+        }
+
         trendTarget.value?.let { t ->
             p.measurements[t.channel]?.get(t.measurement)?.let { v ->
                 trend.value = (trend.value + (System.currentTimeMillis() to v)).takeLast(3000)
@@ -304,6 +338,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun resetMask() {
         maskStats.value = MaskStats()
+    }
+
+    fun setHunt(options: HuntOptions) {
+        val was = hunt.value
+        hunt.value = options
+        if (options.enabled && !was.enabled) resetHunt()
+    }
+
+    fun resetHunt() {
+        hunter.reset()
+        huntSettings = null
+        huntState.value = HuntState()
+    }
+
+    /** Freezes the plot on an odd frame the hunter kept (null: live again). */
+    fun showFinding(finding: HuntFinding?) {
+        if (finding == null) {
+            showHistory(null)
+            return
+        }
+        val o = processing.value.copy(averaging = 1)
+        viewModelScope.launch {
+            frozen.value = withContext(Dispatchers.Default) {
+                try {
+                    historyProcessor.process(finding.frame, o)
+                } catch (e: Exception) {
+                    null
+                }
+            }
+        }
     }
 
     fun connectDemo() = connect("Demo") { DemoInstrument() }
@@ -768,5 +832,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val HISTORY_FRAMES = 100
+        const val HUNT_FINDINGS = 30
     }
 }

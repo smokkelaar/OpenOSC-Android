@@ -36,6 +36,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -84,6 +85,7 @@ fun ScopeScreen(vm: AppViewModel) {
     val historySize by vm.historySize.collectAsState()
     val maskStats by vm.maskStats.collectAsState()
     val maskOn by vm.mask.collectAsState()
+    val huntOn by vm.hunt.collectAsState()
     val processed = frozen ?: live
     val view by vm.view.collectAsState()
     val processing by vm.processing.collectAsState()
@@ -331,7 +333,7 @@ fun ScopeScreen(vm: AppViewModel) {
             Choice("Checks", panel == ScopePanel.CHECK, Palette.ok) { toggle(ScopePanel.CHECK) }
             Choice("Eye", panel == ScopePanel.EYE) { toggle(ScopePanel.EYE) }
             Choice("Power", panel == ScopePanel.POWER || processing.power != null, Palette.warn) { toggle(ScopePanel.POWER) }
-            Choice("History & mask", panel == ScopePanel.CAPTURE || historyIndex != null || maskOn.enabled, Palette.cursor) { toggle(ScopePanel.CAPTURE) }
+            Choice("History & hunt", panel == ScopePanel.CAPTURE || historyIndex != null || maskOn.enabled || huntOn.enabled, Palette.cursor) { toggle(ScopePanel.CAPTURE) }
             Choice("Display", panel == ScopePanel.DISPLAY) { toggle(ScopePanel.DISPLAY) }
         }
     }
@@ -938,6 +940,56 @@ private fun CapturePanel(vm: AppViewModel, onClose: () -> Unit) {
                 fontSize = 12.sp,
             )
             ActionButton("Reset counts") { vm.resetMask() }
+        }
+
+        HuntSection(vm)
+    }
+}
+
+/** The odd-frame hunter: learns what normal frames look like and keeps the ones that differ. */
+@Composable
+private fun HuntSection(vm: AppViewModel) {
+    val hunt by vm.hunt.collectAsState()
+    val st by vm.huntState.collectAsState()
+    val frozen by vm.frozen.collectAsState()
+    SectionTitle("Odd-frame hunter (no reference needed)")
+    Text(
+        "Learns what normal frames look like (levels, timing and the trace's shape) and keeps every frame that differs: " +
+            "for intermittent faults, a glitch once a minute, a supply that dips now and then.",
+        color = Palette.textDim,
+        fontSize = 12.sp,
+    )
+    SwitchRow("Hunt for odd frames", hunt.enabled) { vm.setHunt(hunt.copy(enabled = it)) }
+    ChoiceRow("Sensitivity", listOf(8.0, 6.0, 4.5), hunt.sensitivity, { if (it == 8.0) "Relaxed" else if (it == 6.0) "Normal" else "Keen" }) {
+        vm.setHunt(hunt.copy(sensitivity = it))
+    }
+    SwitchRow("Stop on the first odd frame", hunt.stopOnFind) { vm.setHunt(hunt.copy(stopOnFind = it)) }
+    SwitchRow("Beep and vibrate", hunt.beep) { vm.setHunt(hunt.copy(beep = it)) }
+    val connection by vm.connection.collectAsState()
+    if (hunt.enabled && (connection as? Connection.Connected)?.demo == true) {
+        ActionButton("Demo: make a glitch") { vm.engine.value?.command("DEMO:GLITCH 1") }
+    }
+    if (hunt.enabled || st.checked > 0) {
+        val status = when {
+            st.learning < 1.0 -> "Learning what normal looks like… ${(st.learning * 100).toInt()} %"
+            else -> "${st.checked} frames checked, ${st.findings.size} odd" + if (st.relearned > 0) " (learned again after ${st.relearned} lasting change${if (st.relearned > 1) "s" else ""})" else ""
+        }
+        Text(status, color = if (st.findings.isNotEmpty()) Palette.warn else Palette.ok, fontSize = 12.sp, modifier = Modifier.testTag("hunt-status"))
+    }
+    val fmt = remember { java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()) }
+    for (f in st.findings.take(10)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(fmt.format(java.util.Date(f.anomaly.atMs)) + "  ·  " + "%.0f σ".format(f.anomaly.score), color = Palette.textDim, fontSize = 11.sp)
+                Text(f.anomaly.text, color = Palette.text, fontSize = 12.sp)
+            }
+            SmallButton("Show") { vm.showFinding(f) }
+        }
+    }
+    if (st.findings.isNotEmpty() || frozen != null) {
+        FlowRow {
+            if (frozen != null) ActionButton("Back to live") { vm.showFinding(null) }
+            if (st.findings.isNotEmpty()) ActionButton("Clear", Palette.bad) { vm.resetHunt() }
         }
     }
 }

@@ -32,6 +32,10 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Trigger types: edge, pulse width, runt, rise/fall time and video (PAL/NTSC, field or line).
 - History: the last 100 frames stay on the phone, so you can slide back after a glitch.
 - Mask test against REF: every frame is checked, with a beep and a stop on the first failure.
+- Odd-frame hunter, no reference needed: it learns what normal frames look like (levels,
+  timing and the trace's shape, with robust statistics) and keeps every frame that differs,
+  with what stood out and by how much. For intermittent faults: a glitch once a minute, a
+  supply that dips now and then. A lasting change is learned as the new normal.
 - Follow one measurement over time (trend with min/max/mean/σ).
 - XY mode, single-phase power analysis (P, S, Q, power factor, phase) with current-clamp ratios.
 - Eye diagram of serial signals: two-bit slices on a clock recovered from the edges, with

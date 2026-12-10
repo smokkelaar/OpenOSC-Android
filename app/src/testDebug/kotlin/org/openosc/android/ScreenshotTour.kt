@@ -139,6 +139,21 @@ class ScreenshotTour {
         settle(1500)
         shot("07-scope-can")
         compose.onNodeWithText("Close").performClick()
+        // The odd-frame hunter learns the demo, then catches a dropout and shows that frame.
+        vm.updateProcessing { it.copy(decoder = null) }
+        vm.engine.value?.command("DEMO:SIG2 PWM")
+        vm.engine.value?.setTriggerSource(1)
+        compose.onNodeWithText("History & hunt").performScrollTo().performClick()
+        compose.onNodeWithText("Hunt for odd frames").performScrollTo().performClick()
+        waitFor(15000, "the hunter to learn") { vm.huntState.value.learning >= 1.0 && vm.huntState.value.checked > 30 }
+        vm.engine.value?.command("DEMO:GLITCH 1")
+        waitFor(8000, "an odd frame") { vm.huntState.value.findings.isNotEmpty() }
+        vm.showFinding(vm.huntState.value.findings.first())
+        compose.onNodeWithTag("hunt-status").performScrollTo()
+        settle(1500)
+        shot("08-scope-hunt")
+        vm.showFinding(null)
+        vm.setHunt(vm.hunt.value.copy(enabled = false))
     }
 
     @Test
