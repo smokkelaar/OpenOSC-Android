@@ -129,6 +129,11 @@ enum class CheckKind(val title: String, val hint: String, val group: CheckGroup 
         "CH1 on the first rail and CH2 on a second one (optional), both grounds on the board's ground, then switch the board on: the capture starts as CH1 rises. Enter the rail voltages, e.g. 3.3/1.8, to check the levels too.",
         group = CheckGroup.POWER,
     ),
+    POT(
+        "Potentiometer or position sensor",
+        "CH1 on the wiper (a throttle or pedal sensor's signal wire, a volume pot's middle pin) with the pot on its supply. With the scope rolling, turn it slowly from one end to the other and back a few times. Enter the supply, e.g. 5. Finds the spots where a worn track loses the wiper.",
+        group = CheckGroup.PARTS,
+    ),
     STEP(
         "RC step response",
         "CH1 on the capacitor of an RC (or a circuit's output) while a square wave drives it, such as the generator's. Enter R to get C (or L for an RL).",
@@ -180,6 +185,11 @@ object Checks {
             ac = true, voltsPerDiv = 2.0, secondsPerDiv = 20e-3, triggerLevel = 0.0,
             ch2 = Ch2Setup(ac = false, voltsPerDiv = 2.0, offset = -6.0),
         )
+        // 0 V three divisions down to above the supply; five seconds on screen, rolling.
+        CheckKind.POT -> {
+            val vdiv = ceil125((nominal ?: 5.0) * 1.1 / 7)
+            CheckSetup(ac = false, voltsPerDiv = vdiv, secondsPerDiv = 0.5, triggerLevel = (nominal ?: 5.0) / 2, offset = -3 * vdiv)
+        }
         // 0–1.6 V and ten seconds on screen (rolling).
         CheckKind.LAMBDA -> CheckSetup(ac = false, voltsPerDiv = 0.2, secondsPerDiv = 1.0, triggerLevel = 0.45, offset = -0.8)
         // A few revolutions of a wheel at idle on screen.

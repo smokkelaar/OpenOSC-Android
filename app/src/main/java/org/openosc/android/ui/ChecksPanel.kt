@@ -121,6 +121,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:COIL OFF")
                 e.command("DEMO:BATTERY OFF")
                 e.command("DEMO:SMPS OFF")
+                e.command("DEMO:POT OFF")
             }
         }
     }
@@ -205,6 +206,10 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                         org.openosc.core.analysis.BatteryIr.check(t?.samples(), t?.dt ?: 0.0, org.openosc.core.analysis.BatteryIr.parse(nominalText).first)
                     }
                 }
+                CheckKind.POT -> {
+                    val t = p?.traces?.get(1)
+                    remember(p, nominal) { org.openosc.core.analysis.PotSweep.check(t?.samples(), t?.dt ?: 0.0, nominal) }
+                }
                 CheckKind.SWITCHER -> {
                     val t = p?.traces?.get(1)
                     remember(p, nominalText) {
@@ -280,6 +285,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 e.command("DEMO:COIL OFF")
                 e.command("DEMO:BATTERY OFF")
                 e.command("DEMO:SMPS OFF")
+                e.command("DEMO:POT OFF")
             }
             demoRc = false
             demoCar = null
@@ -297,7 +303,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             return@Panel
         }
         Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
-        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP || k == CheckKind.MAINS || k == CheckKind.MOTOR || k == CheckKind.COIL || k == CheckKind.BATTERY || k == CheckKind.SWITCHER || k == CheckKind.CAMCRANK) {
+        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP || k == CheckKind.CRANKING || k == CheckKind.SPEED || k == CheckKind.CABLE || k == CheckKind.LIGHT || k == CheckKind.I2C || k == CheckKind.POWERUP || k == CheckKind.MAINS || k == CheckKind.MOTOR || k == CheckKind.COIL || k == CheckKind.BATTERY || k == CheckKind.SWITCHER || k == CheckKind.CAMCRANK || k == CheckKind.POT) {
             OutlinedTextField(
                 value = nominalText,
                 onValueChange = { nominalText = it },
@@ -316,6 +322,7 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                             CheckKind.COIL -> "Shunt and supply, e.g. 0.1/12"
                             CheckKind.BATTERY -> "Load resistor and battery voltage, e.g. 2.2/3.7"
                             CheckKind.SWITCHER -> "Input and output voltage, e.g. 12/5"
+                            CheckKind.POT -> "Supply voltage, e.g. 5"
                             CheckKind.CAMCRANK -> "Known-good angle of the cam's rising edge, ° after the gap (optional)"
                             CheckKind.LIGHT -> "Dark level in volts (optional), if the covered sensor does not read 0 V"
                             else -> "Resistor (optional), e.g. 10k: gives C = τ/R"
@@ -383,6 +390,13 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                     demoSignal = m
                     e.command("DEMO:COIL $m")
                 }
+            }
+        }
+        if (demo && k == CheckKind.POT) {
+            val names = mapOf("GOOD" to "Good track", "WORN" to "Worn track")
+            ChoiceRow("Demo throttle sensor, swept every 4 s", names.keys.toList(), demoSignal ?: "", { names[it] ?: it }, Palette.ok) { m ->
+                demoSignal = m
+                e.command("DEMO:POT $m")
             }
         }
         if (demo && k == CheckKind.SWITCHER) {

@@ -297,6 +297,15 @@ class ScreenshotTour {
         waitFor(15000, "the cam timing verdict") { compose.onAllNodesWithText("Against known-good").fetchSemanticsNodes().isNotEmpty() }
         settle(1500)
         shot("10n-scope-camcrank")
+        // A throttle sensor with a worn spot, swept while the scope rolls.
+        compose.onNodeWithText("Other check").performScrollTo().performClick()
+        compose.onNodeWithText("Potentiometer or position sensor").performScrollTo().performClick()
+        compose.onNodeWithText("Worn track").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("5")
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
+        waitFor(25000, "the pot's dropout") { compose.onAllNodesWithText("Dropout at", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        settle(1500)
+        shot("10o-scope-pot")
         compose.onNodeWithText("Close").performClick()
         // Let the panel go first: closing it turns the demo's check signals off, and that must
         // reach the instrument before the search's capture below.
