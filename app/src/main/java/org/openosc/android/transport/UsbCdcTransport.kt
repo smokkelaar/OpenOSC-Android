@@ -6,11 +6,14 @@ import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
+import android.hardware.usb.UsbRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.openosc.core.scpi.LinkClosedException
 import org.openosc.core.scpi.Transport
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.util.concurrent.TimeoutException
 
 /**
  * SCPI over the instrument's USB CDC-ACM interface ("SCPI serial"), using the Android USB
@@ -49,18 +52,74 @@ class UsbCdcTransport private constructor(
         }
     }
 
+    // Reads go through queued UsbRequests, not bulkTransfer(): a bulkTransfer that times out
+    // after part of a large reply has arrived returns -1 and the bytes already received are
+    // lost, which shifted block framing (binary waveform data read as text) on a real meter.
+    // Queued requests stay pending across a timed-out wait, so no byte is ever dropped.
+    private val inRequests = ArrayList<UsbRequest>()
+    private var pending: ByteBuffer? = null
+
+    private fun startReads() {
+        repeat(IN_REQUESTS) {
+            val r = UsbRequest()
+            if (!r.initialize(connection, inEp)) throw IOException("Cannot set up USB reads")
+            val b = ByteBuffer.allocate(IN_REQUEST_BYTES)
+            r.clientData = b
+            if (!r.queue(b)) throw IOException("Cannot queue a USB read")
+            inRequests += r
+        }
+    }
+
     override suspend fun read(buffer: ByteArray): Int = withContext(Dispatchers.IO) {
         if (closed) return@withContext -1
         synchronized(readLock) {
-            // A short timeout keeps the caller cancellable; 0 bytes just means "nothing yet".
-            val n = connection.bulkTransfer(inEp, buffer, buffer.size, 50)
-            if (n < 0) 0 else n
+            pending?.let { p ->
+                val n = minOf(buffer.size, p.remaining())
+                p.get(buffer, 0, n)
+                if (!p.hasRemaining()) {
+                    pending = null
+                    requeue(p)
+                }
+                return@withContext n
+            }
+            // A short wait keeps the caller cancellable; 0 bytes just means "nothing yet".
+            val done = try {
+                connection.requestWait(50)
+            } catch (_: TimeoutException) {
+                return@withContext 0
+            } catch (e: Exception) {
+                if (closed) return@withContext -1
+                throw IOException("USB read failed: ${e.message}")
+            } ?: run {
+                if (closed) return@withContext -1
+                throw IOException("USB read failed: the meter left the USB bus (did it restart?)")
+            }
+            val b = done.clientData as? ByteBuffer ?: return@withContext 0
+            b.flip()
+            val n = minOf(buffer.size, b.remaining())
+            b.get(buffer, 0, n)
+            if (b.hasRemaining()) pending = b else requeue(b)
+            n
         }
+    }
+
+    private fun requeue(b: ByteBuffer) {
+        if (closed) return
+        b.clear()
+        val r = inRequests.firstOrNull { it.clientData === b } ?: return
+        if (!r.queue(b)) throw IOException("Cannot queue a USB read")
     }
 
     override fun close() {
         if (closed) return
         closed = true
+        try {
+            inRequests.forEach {
+                it.cancel()
+                it.close()
+            }
+        } catch (_: Exception) {
+        }
         try {
             setControlLines(false)
             control?.let { connection.releaseInterface(it) }
@@ -89,9 +148,14 @@ class UsbCdcTransport private constructor(
         val junk = ByteArray(4096)
         var tries = 0
         while (tries++ < 20 && connection.bulkTransfer(inEp, junk, junk.size, 20) > 0) Unit
+        startReads()
     }
 
     companion object {
+        /** Reads kept queued on the IN endpoint, and the size of each. */
+        private const val IN_REQUESTS = 4
+        private const val IN_REQUEST_BYTES = 16 * 1024
+
         const val VENDOR_ID = 0x0483
         const val PRODUCT_ID = 0x572A
 
