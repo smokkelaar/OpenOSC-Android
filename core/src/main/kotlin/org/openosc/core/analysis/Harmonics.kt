@@ -23,7 +23,11 @@ object Harmonics {
     fun analyze(s: Spectrum, maxHarmonic: Int = 10): HarmonicReport? {
         if (s.bins < 16 || s.peakHz <= 0 || s.binHz <= 0) return null
         val p = DoubleArray(s.bins) { 10.0.pow(s.dbv[it] / 10.0) } // V^2 RMS per bin
-        val half = 3
+        // The bands around neighbouring harmonics must not overlap, or the fundamental's skirt
+        // counts as distortion: with fewer than 8 bins per harmonic there is no honest THD.
+        val binsPerHarmonic = s.peakHz / s.binHz
+        if (binsPerHarmonic < 8) return null
+        val half = minOf(3, (binsPerHarmonic / 2 - 2).toInt())
         fun bandPower(hz: Double): Double? {
             val c = (hz / s.binHz).roundToInt()
             if (c - half < 1 || c + half >= s.bins) return null

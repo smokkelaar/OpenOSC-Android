@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -72,6 +73,7 @@ fun ComponentTester(vm: AppViewModel, g: GeneratorControl) {
     var testFreq by remember { mutableStateOf(100.0) }
     var demoPart by remember { mutableStateOf("CAP") }
     var active by remember { mutableStateOf(false) }
+    var showWiring by remember { mutableStateOf(false) }
     val averager = remember { ComponentAverager(8) }
 
     LaunchedEffect(sense, testFreq, demoPart) { averager.clear() }
@@ -120,13 +122,25 @@ fun ComponentTester(vm: AppViewModel, g: GeneratorControl) {
     }
 
     Column {
-        Text(
-            "Wiring: generator output → sense resistor → part → COM. CH1 on the part (between the resistor and the part), CH2 on the generator output. " +
-                "The generator swings 0–3.3 V, so the part only sees forward voltage; put a 10 µF or larger capacitor in series with the output " +
-                "(CH2 after it) to test both directions, for zeners and back-to-back diodes. Test parts out of circuit and discharge capacitors first.",
-            color = Palette.textDim,
-            fontSize = 12.sp,
-        )
+        // While measuring, the curve and the verdict come first; the wiring note folds away.
+        if (active) {
+            CurvePlot(curve, Modifier.testTag("component-curve"))
+            ResultCard(result, sense, freq, st.output)
+            FlowRow(Modifier.padding(top = 6.dp)) {
+                ActionButton("Stop", Palette.bad) { stop() }
+                ActionButton("Set up again") { setUp() }
+                ActionButton(if (showWiring) "Hide wiring" else "Wiring") { showWiring = !showWiring }
+            }
+        }
+        if (!active || showWiring) {
+            Text(
+                "Wiring: generator output → sense resistor → part → COM. CH1 on the part (between the resistor and the part), CH2 on the generator output. " +
+                    "The generator swings 0–3.3 V, so the part only sees forward voltage; put a 10 µF or larger capacitor in series with the output " +
+                    "(CH2 after it) to test both directions, for zeners and back-to-back diodes. Test parts out of circuit and discharge capacitors first.",
+                color = Palette.textDim,
+                fontSize = 12.sp,
+            )
+        }
         ChoiceRow("Sense resistor", SENSE_OHMS, sense, { Units.format(it, "Ω", 3) }) {
             sense = it
             if (active && demo) engine?.command("DEMO:PART $demoPart,${it.toInt()}")
@@ -139,34 +153,21 @@ fun ComponentTester(vm: AppViewModel, g: GeneratorControl) {
             }
         }
         if (demo) {
+            SectionTitle("Demo part")
             FlowRow {
                 for ((code, label) in DEMO_PARTS) Choice(label, code == demoPart) {
                     demoPart = code
                     if (active) engine?.command("DEMO:PART $code,${sense.toInt()}")
                 }
             }
-            Text("Demo: pick the simulated part on the bench.", color = Palette.textDim, fontSize = 12.sp)
         }
-        FlowRow {
-            if (!active) {
-                ActionButton("Set up and start", Palette.ok) { setUp() }
-            } else {
-                ActionButton("Stop", Palette.bad) { stop() }
-                Spacer(Modifier.width(8.dp))
-                ActionButton("Set up again") { setUp() }
-            }
-        }
-
-        if (active) {
-            CurvePlot(curve)
-            ResultCard(result, sense, freq, st.output)
-        }
+        if (!active) ActionButton("Set up and start", Palette.ok) { setUp() }
     }
 }
 
 @Composable
-private fun CurvePlot(curve: Pair<FloatArray, FloatArray>?) {
-    Box(Modifier.fillMaxWidth().height(220.dp).background(Palette.surfaceHigh, RoundedCornerShape(8.dp))) {
+private fun CurvePlot(curve: Pair<FloatArray, FloatArray>?, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(220.dp).background(Palette.surfaceHigh, RoundedCornerShape(8.dp))) {
         Canvas(Modifier.fillMaxWidth().height(220.dp).padding(8.dp)) {
             val (x, y) = curve ?: return@Canvas
             if (x.size < 2) return@Canvas

@@ -1,6 +1,8 @@
 package org.openosc.android
 
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -108,9 +110,14 @@ class ScreenshotTour {
         vm.updateView { it.copy(xy = false) }
         compose.onNodeWithText("Checks").performScrollTo().performClick()
         compose.onNodeWithText("PWM, servo or fan signal").performClick()
-        compose.onNodeWithText("Set up the scope").performClick()
+        compose.onNodeWithText("Set up the scope").performScrollTo().performClick()
         settle(2500)
         shot("04-scope-checks")
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("Eye").performScrollTo().performClick()
+        compose.onAllNodesWithText("CH2").onLast().performClick()
+        settle(2500)
+        shot("05-scope-eye")
     }
 
     @Test
@@ -139,11 +146,11 @@ class ScreenshotTour {
         compose.onNodeWithText("Component tester").performScrollTo()
         compose.onNodeWithText("Set up and start").performScrollTo().performClick()
         settle(4000)
-        compose.onNodeWithText("Component tester").performScrollTo()
+        compose.onNodeWithTag("component-curve").performScrollTo()
         shot("22-component-tester")
         compose.onNodeWithText("Silicon diode").performScrollTo().performClick()
         settle(3000)
-        compose.onNodeWithText("Component tester").performScrollTo()
+        compose.onNodeWithTag("component-curve").performScrollTo()
         shot("23-component-tester-diode")
     }
 

@@ -137,7 +137,9 @@ object BodeAnalysis {
         val order = slope?.let { s -> (abs(s) / 20.0).let { o -> if (o >= 0.6) Math.round(o).toInt() else null } }
         var unity: Double? = null
         var margin: Double? = null
-        for (i in 0 until g.size - 1) {
+        // A 0 dB crossing only means something for a loop or amplifier with real gain; a
+        // passive filter hovering around 0 dB in its passband would give noise.
+        if (peakDb >= 3.0) for (i in 0 until g.size - 1) {
             val a = g[i]
             val b = g[i + 1]
             if (a.gainDb!! >= 0 && b.gainDb!! < 0) {

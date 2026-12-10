@@ -3,6 +3,8 @@
 package org.openosc.android.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +31,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +100,20 @@ fun SmallButton(text: String, onClick: () -> Unit) {
 fun ActionButton(text: String, color: Color = Palette.accent, onClick: () -> Unit) {
     FilledTonalButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp), modifier = Modifier.height(40.dp).padding(end = 6.dp)) {
         Text(text, color = color, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+    }
+}
+
+/**
+ * A narrow button for crowded rows (the scope's transport row): no Material minimum width,
+ * tight padding, one line.
+ */
+@Composable
+fun CompactButton(text: String, color: Color = Palette.accent, filled: Boolean = true, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    val base = Modifier.height(36.dp).clip(shape)
+    val styled = if (filled) base.background(Palette.surfaceHigh, shape) else base.border(1.dp, Palette.gridStrong, shape)
+    Box(styled.clickable(onClick = onClick).padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = color, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, softWrap = false)
     }
 }
 

@@ -5,6 +5,7 @@ package org.openosc.android.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -411,8 +412,13 @@ private fun MeasurementBar(p: ProcessedFrame?, selected: List<Measurement>) {
     if (p == null) return
     Column(Modifier.background(Palette.background.copy(alpha = 0.65f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 3.dp)) {
         for ((ch, m) in p.measurements.toSortedMap()) {
-            val text = selected.joinToString("  ") { k -> "${k.label} ${Units.format(m[k], k.unit, 4)}" }
-            Text("${chName(ch)}  $text", color = Palette.channel(ch), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+            // One unbreakable item per value, so a line never splits a number from its unit.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(chName(ch), color = Palette.channel(ch), fontSize = 12.sp, fontFamily = FontFamily.Monospace, softWrap = false)
+                for (k in selected) {
+                    Text("${k.label} ${Units.format(m[k], k.unit, 4)}", color = Palette.channel(ch), fontSize = 12.sp, fontFamily = FontFamily.Monospace, softWrap = false, maxLines = 1)
+                }
+            }
         }
         p.delay?.let { (d, ph) ->
             if (d != null) Text("CH1→CH2 delay ${Units.format(d, "s")}" + (ph?.let { "  phase %.1f°".format(it) } ?: ""), color = Palette.textDim, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
@@ -423,28 +429,33 @@ private fun MeasurementBar(p: ProcessedFrame?, selected: List<Measurement>) {
 @Composable
 private fun TransportRow(vm: AppViewModel, s: ScopeSettings?, st: ScopeStatus?, stopped: Boolean, onSnapshot: (Boolean) -> Unit) {
     val e = vm.engine.value ?: return
-    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        ActionButton(if (stopped) "RUN" else "STOP", if (stopped) Palette.ok else Palette.bad) { if (stopped) e.run() else e.stopAcquisition() }
-        ActionButton("SINGLE", if (st?.sweep == Sweep.SINGLE) Palette.warn else Palette.accent) { e.single() }
-        ActionButton("AUTO") { e.autoSetup() }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        CompactButton(if (stopped) "RUN" else "STOP", if (stopped) Palette.ok else Palette.bad) { if (stopped) e.run() else e.stopAcquisition() }
+        CompactButton("SINGLE", if (st?.sweep == Sweep.SINGLE) Palette.warn else Palette.accent) { e.single() }
+        CompactButton("AUTO") { e.autoSetup() }
         Box {
             var menu by remember { mutableStateOf(false) }
-            SmallButton("PNG") { menu = true }
+            CompactButton("PNG", Palette.text, filled = false) { menu = true }
             androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 androidx.compose.material3.DropdownMenuItem(text = { Text("Save picture") }, onClick = { menu = false; onSnapshot(false) })
                 androidx.compose.material3.DropdownMenuItem(text = { Text("Share picture") }, onClick = { menu = false; onSnapshot(true) })
             }
         }
         Spacer(Modifier.weight(1f))
-        SmallButton("−") { e.stepTimeScale(+1) }
+        CompactButton(" − ", Palette.text, filled = false) { e.stepTimeScale(+1) }
         Text(
-            s?.let { Units.format(it.timeScale, "s") } ?: "--",
+            s?.let { Units.format(it.timeScale, "s", 3) } ?: "--",
             fontFamily = FontFamily.Monospace,
             color = Palette.text,
-            fontSize = 15.sp,
-            modifier = Modifier.padding(horizontal = 8.dp),
+            fontSize = 14.sp,
+            maxLines = 1,
+            softWrap = false,
         )
-        SmallButton("+") { e.stepTimeScale(-1) }
+        CompactButton(" + ", Palette.text, filled = false) { e.stepTimeScale(-1) }
     }
 }
 

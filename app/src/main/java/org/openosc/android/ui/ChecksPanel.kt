@@ -84,19 +84,46 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
     var armed by remember { mutableStateOf(false) }
 
     Panel("Guided checks", onClose) {
+        val k = kind
+        val nominal = Units.parse(nominalText)
+        // The verdict comes first, so it stays in view in the short panel while measuring.
+        if (k != null && armed) {
+            val m = p?.measurements?.get(1)
+            val result: CheckResult = when (k) {
+                CheckKind.RIPPLE -> Checks.ripple(m, nominal)
+                CheckKind.PWM -> Checks.pwm(m)
+                CheckKind.OSCILLATOR -> Checks.oscillator(m, nominal, p?.insight?.takeIf { it.channel == 1 })
+                CheckKind.LOGIC -> Checks.logic(m, family)
+                CheckKind.BOUNCE -> {
+                    val captured = status?.stopped == true
+                    val t = p?.traces?.get(1)
+                    val b = if (captured && t != null) Checks.bounce(t.samples(), t.t0, t.dt, family.supply / 2, family.supply) else null
+                    Checks.bounceResult(b, captured)
+                }
+            }
+            Text(k.title, color = Palette.textDim, fontSize = 12.sp)
+            CheckResultView(result)
+            Row {
+                if (k == CheckKind.BOUNCE) {
+                    ActionButton("Re-arm", Palette.ok) { e.single() }
+                } else {
+                    ActionButton("Set up again") { applyCheckSetup(e, Checks.setup(k, nominal, family)) }
+                }
+                ActionButton("Other check") { armed = false }
+            }
+            return@Panel
+        }
         FlowRow {
-            for (k in CheckKind.entries) Choice(k.title, k == kind) {
-                kind = k
+            for (c in CheckKind.entries) Choice(c.title, c == kind) {
+                kind = c
                 armed = false
             }
         }
-        val k = kind
         if (k == null) {
             Text("Pick a job: the scope is set up for it and every frame gets a verdict.", color = Palette.textDim, fontSize = 12.sp)
             return@Panel
         }
         Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
-        val nominal = Units.parse(nominalText)
         if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR) {
             OutlinedTextField(
                 value = nominalText,
@@ -109,30 +136,10 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
         if (k == CheckKind.LOGIC || k == CheckKind.BOUNCE) {
             ChoiceRow(null, LogicFamily.entries, family, { it.label }) { family = it }
         }
-        Row {
-            ActionButton(if (k == CheckKind.BOUNCE) "Arm" else "Set up the scope", Palette.ok) {
-                applyCheckSetup(e, Checks.setup(k, nominal, family))
-                armed = true
-            }
-            if (k == CheckKind.BOUNCE && armed) {
-                Spacer(Modifier.width(8.dp))
-                ActionButton("Re-arm") { e.single() }
-            }
+        ActionButton(if (k == CheckKind.BOUNCE) "Arm" else "Set up the scope", Palette.ok) {
+            applyCheckSetup(e, Checks.setup(k, nominal, family))
+            armed = true
         }
-        val m = p?.measurements?.get(1)
-        val result: CheckResult = when (k) {
-            CheckKind.RIPPLE -> Checks.ripple(m, nominal)
-            CheckKind.PWM -> Checks.pwm(m)
-            CheckKind.OSCILLATOR -> Checks.oscillator(m, nominal, p?.insight?.takeIf { it.channel == 1 })
-            CheckKind.LOGIC -> Checks.logic(m, family)
-            CheckKind.BOUNCE -> {
-                val captured = armed && status?.stopped == true
-                val t = p?.traces?.get(1)
-                val b = if (captured && t != null) Checks.bounce(t.samples(), t.t0, t.dt, family.supply / 2, family.supply) else null
-                Checks.bounceResult(b, captured)
-            }
-        }
-        CheckResultView(result)
     }
 }
 

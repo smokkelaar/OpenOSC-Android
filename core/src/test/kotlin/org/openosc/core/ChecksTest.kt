@@ -78,3 +78,23 @@ class ReportTest {
         assertTrue(lines.any { it.startsWith("CH2 ") && it.contains("V/div DC") }, lines.toString())
     }
 }
+
+class HarmonicsTest {
+    @Test
+    fun thdOfASineWithFivePercentThird() {
+        // 1 kHz sine + 5 % third harmonic, 1 MSa/s; 50 periods (honest) and 5 periods (too few).
+        fun run(n: Int): org.openosc.core.analysis.HarmonicReport? {
+            val dt = 1e-6
+            val v = FloatArray(n) { (kotlin.math.sin(2 * Math.PI * 1000 * it * dt) + 0.05 * kotlin.math.sin(2 * Math.PI * 3000 * it * dt)).toFloat() }
+            val s = org.openosc.core.dsp.Analysis.spectrum(v, dt, org.openosc.core.dsp.FftWindow.HANN) ?: return null
+            return org.openosc.core.analysis.Harmonics.analyze(s)
+        }
+        if (!org.openosc.core.dsp.Analysis.available) return
+        val long = assertNotNullOrFail(run(65536))
+        assertEquals(5.0, long.thdPercent, 0.6)
+        // About five periods: the bands would overlap, so no THD rather than a wrong one.
+        assertEquals(null, run(4096))
+    }
+
+    private fun <T> assertNotNullOrFail(v: T?): T = v ?: throw AssertionError("expected a value")
+}
