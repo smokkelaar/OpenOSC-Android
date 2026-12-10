@@ -8,7 +8,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.openosc.core.proto.Lists
+import org.openosc.core.scpi.InOrder
 import org.openosc.core.scpi.ScpiSession
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -210,6 +213,11 @@ class BodeControl(private val session: ScpiSession, private val scope: Coroutine
     val message: StateFlow<String?> = _message
     private var job: Job? = null
     private var have = ""
+    private val setupLock = Mutex()
+    @Volatile private var setupWanted = 0
+
+    /** Actions and rows reach the meter in the order they were given (OPEN before RUN). */
+    private val orders = InOrder(scope) { _message.value = it.message }
 
     fun start(intervalMs: Long = 500) {
         if (job?.isActive == true) return
@@ -248,16 +256,17 @@ class BodeControl(private val session: ScpiSession, private val scope: Coroutine
 
     /** OPEN, RUN, STOP, SETUP, PLOT, RESULTS, SAVECSV or EXIT. */
     fun action(name: String) {
-        scope.launch {
+        orders.submit {
             val errs = session.commandResult("BODE:ACT $name")
             _message.value = errs.firstOrNull()?.let { "BODE:ACT $name: $it" }
-            if (name == "OPEN" || name == "RUN") loadSetupNow()
+            // The rows are served while the panel is open and no sweep runs; a run does not change them.
+            if (name == "OPEN") loadSetupNow()
         }
     }
 
     fun setRow(key: String, index: Int) {
         _setup.value = _setup.value.map { if (it.key == key) it.copy(index = index) else it }
-        scope.launch {
+        orders.submit {
             val errs = session.commandResult("BODE:CONT $key,$index")
             _message.value = errs.firstOrNull()?.let { "BODE:CONT $key: $it" }
             loadSetupNow() // a drive level changes the frequencies on offer
@@ -268,7 +277,22 @@ class BodeControl(private val session: ScpiSession, private val scope: Coroutine
         scope.launch { loadSetupNow() }
     }
 
+    /**
+     * Reads the rows one load at a time; a load asked for while another runs replaces it, so an older
+     * read (the panel still closed) never overwrites a newer one. While a sweep runs the instrument
+     * refuses the rows (-221): the last ones stay.
+     */
     private suspend fun loadSetupNow() {
+        val wanted = ++setupWanted
+        setupLock.withLock {
+            if (wanted != setupWanted) return // A newer load follows.
+            val rows = readSetup()
+            if (rows.isEmpty() && _status.value?.running == true) return
+            if (wanted == setupWanted) _setup.value = rows
+        }
+    }
+
+    private suspend fun readSetup(): List<BodeSetupRow> {
         val rows = ArrayList<BodeSetupRow>()
         for ((key, label) in ROWS) {
             val options = ArrayList<String>()
@@ -282,7 +306,7 @@ class BodeControl(private val session: ScpiSession, private val scope: Coroutine
             val index = Lists.choice(session.query("BODE:CONT? $key"))?.first ?: -1
             if (options.isNotEmpty()) rows += BodeSetupRow(key, label, options, index)
         }
-        _setup.value = rows
+        return rows
     }
 
     companion object {

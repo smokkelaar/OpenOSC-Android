@@ -43,6 +43,9 @@ abstract class EmulatorHarness(private val variable: String, private val propert
     protected val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     protected val output = StringBuffer()
 
+    /** More emulator options for a test class (for example `--envelope-stall-ms 1055`, the real meter's WAV:ENV? hold). */
+    protected open val emulatorArgs: List<String> = emptyList()
+
     @Before
     fun startEmulator() {
         val path = System.getProperty(property) ?: System.getenv(variable)
@@ -52,7 +55,7 @@ abstract class EmulatorHarness(private val variable: String, private val propert
         storage = java.nio.file.Files.createTempDirectory("openosc-card").toFile()
         val p = ProcessBuilder(
             path, "--bind", "127.0.0.1", "--port", "$port", "--control-port", "$controlPort", "--reenumerate-ms", "1500",
-            "--storage", storage.path,
+            "--storage", storage.path, *emulatorArgs.toTypedArray(),
         )
             .redirectErrorStream(true).start()
         process = p

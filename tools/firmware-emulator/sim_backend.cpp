@@ -60,6 +60,22 @@ double Signal::clean(double t, double generator) const {
     return 0;
 }
 
+std::complex<double> Signal::response(double hz) const {
+    using C = std::complex<double>;
+    const double x = corner > 0 ? hz / corner : 0;
+    const C jx(0, x), jq(0, q > 0 ? x / q : 0);
+    C h(1, 0);
+    switch (filter) {
+    case Filter::None: break;
+    case Filter::LowPass: h = 1.0 / (1.0 + jx); break;
+    case Filter::HighPass: h = jx / (1.0 + jx); break;
+    case Filter::LowPass2: h = 1.0 / (1.0 - x * x + jq); break;
+    case Filter::BandPass: h = jq / (1.0 - x * x + jq); break;
+    case Filter::Notch: h = (1.0 - x * x) / (1.0 - x * x + jq); break;
+    }
+    return gain * h;
+}
+
 bool Signal::parse(const std::string &text, Signal &out, std::string &error) {
     // "<shape> [hertz] [amplitude] [offset] [duty] [noise]": OFF, DC <volts>, GEN, or a periodic shape.
     std::istringstream in(text);
@@ -69,7 +85,26 @@ bool Signal::parse(const std::string &text, Signal &out, std::string &error) {
     Signal s = out;
     if (word == "OFF") s.shape = Shape::Off;
     else if (word == "DC") { s.shape = Shape::Dc; if (!(in >> s.offset)) { error = "DC needs volts"; return false; } in >> s.noise; out = s; return true; }
-    else if (word == "GEN") s.shape = Shape::Generator;
+    else if (word == "GEN") {
+        // "GEN [LP|HP|LP2|BP|NOTCH <corner Hz> [q] [gain]]": the generator through a device under test.
+        s.shape = Shape::Generator;
+        s.filter = Filter::None; s.gain = 1;
+        std::string kind;
+        if (in >> kind) {
+            for (auto &c : kind) c = char(std::toupper(uint8_t(c)));
+            if (kind == "LP") s.filter = Filter::LowPass;
+            else if (kind == "HP") s.filter = Filter::HighPass;
+            else if (kind == "LP2") s.filter = Filter::LowPass2;
+            else if (kind == "BP") s.filter = Filter::BandPass;
+            else if (kind == "NOTCH" || kind == "BS") s.filter = Filter::Notch;
+            else { error = "unknown filter " + kind + " (LP, HP, LP2, BP, NOTCH)"; return false; }
+            if (!(in >> s.corner) || !(s.corner > 0)) { error = "the filter needs its corner frequency in Hz"; return false; }
+            double v;
+            if (in >> v) s.q = v;
+            if (in >> v) s.gain = v;
+            if (!(s.q > 0) || !(s.gain > 0)) { error = "q and gain must be positive"; return false; }
+        }
+    }
     else if (word == "SINE") s.shape = Shape::Sine;
     else if (word == "SQUARE") s.shape = Shape::Square;
     else if (word == "TRIANGLE") s.shape = Shape::Triangle;
@@ -92,13 +127,16 @@ bool Signal::parse(const std::string &text, Signal &out, std::string &error) {
 std::string Signal::describe() const {
     static constexpr const char *names[] = {"OFF", "DC", "SINE", "SQUARE", "TRIANGLE", "SAW", "PULSE", "GEN"};
     char text[128];
+    static constexpr const char *filters[] = {"", "LP", "HP", "LP2", "BP", "NOTCH"};
     if (shape == Shape::Dc) std::snprintf(text, sizeof text, "DC %g V noise %g", offset, noise);
+    else if (shape == Shape::Generator && filter != Filter::None)
+        std::snprintf(text, sizeof text, "GEN %s %g Hz q %g gain %g", filters[unsigned(filter)], corner, q, gain);
     else if (shape == Shape::Off || shape == Shape::Generator) std::snprintf(text, sizeof text, "%s", names[unsigned(shape)]);
     else std::snprintf(text, sizeof text, "%s %g Hz amp %g V offset %g V duty %g noise %g", names[unsigned(shape)], hertz, amplitude, offset, duty, noise);
     return text;
 }
 
-SimBackend::SimBackend(const Options &options) : options_(options) { restart(); }
+// SimBackend::SimBackend is in sim_bode.cpp, where the Bode session's type is complete.
 
 void SimBackend::restart() {
     mode_ = MeasurementMode::Oscilloscope;
@@ -122,6 +160,8 @@ void SimBackend::restart() {
     generator_.timerHz = ModuleGenerator ? 0 : 200000000;
     if (!ModuleGenerator) generator::OutputPlan::calculate(generator_.requested, generator_.timerHz, generator_.applied);
     generator_.status = DataStatus::Ok;
+    generatorChanged();
+    bodeForget();
     configValid_ = plan(request_, config_);
     arm(nowMs_);
 }
@@ -162,7 +202,9 @@ bool SimBackend::plan(const ScopeRequest &r, scope::FrameMetadata &m) const {
     return m.valid();
 }
 
-bool SimBackend::configureScope(const ScopeRequest &r) {
+bool SimBackend::configureScope(const ScopeRequest &r) { return !bodeOwns() && applyScope(r); }
+
+bool SimBackend::applyScope(const ScopeRequest &r) {
     if (!scopeServed()) return false;
     scope::FrameMetadata m;
     for (unsigned c = 0; c < 2; ++c)
@@ -176,7 +218,7 @@ bool SimBackend::configureScope(const ScopeRequest &r) {
 }
 
 bool SimBackend::run(bool single) {
-    if (!scopeServed()) return false;
+    if (!scopeServed() || bodeOwns()) return false;
     if (single) {
         auto r = request_; r.trigger.mode = scope::TriggerMode::Single;
         if (!plan(r, config_)) return false;
@@ -187,7 +229,10 @@ bool SimBackend::run(bool single) {
     return true;
 }
 
-void SimBackend::stop() { held_ = true; capture_ = Capture::Idle; }
+void SimBackend::stop() {
+    if (bodeOwns()) return; // The sweep's capture: STOP leaves it running.
+    held_ = true; capture_ = Capture::Idle;
+}
 
 bool SimBackend::waiting() const {
     return scopeServed() && !held_ && capture_ == Capture::Armed && request_.trigger.mode != scope::TriggerMode::Auto;
@@ -196,7 +241,7 @@ bool SimBackend::waiting() const {
 // DataAccess::forceScope: refused while held; rolling takes it without a record of its own; otherwise
 // the capture in progress (or the next one to start) ends now.
 bool SimBackend::forceTrigger() {
-    if (!scopeServed() || held_ || !configValid_ || autoBusy_) return false;
+    if (!scopeServed() || held_ || !configValid_ || autoBusy_ || bodeOwns()) return false;
     if (capture_ == Capture::Rolling) return true;
     forced_ = true;
     return true;
@@ -226,7 +271,7 @@ double SimBackend::generatorVolts(double t) const {
         const auto codes = generator::Levels::codes(s);
         low = codes.minimum * 3.3 / 4095; high = codes.maximum * 3.3 / 4095;
     }
-    const double hz = generator_.applied.actualHz.value() > 0 ? generator_.applied.actualHz.value() : s.frequencyHz.value();
+    const double hz = generatorHz();
     const double p = fraction(t * hz), mid = (low + high) / 2, half = (high - low) / 2, duty = s.dutyPermille / 1000.0;
     switch (s.shape) {
     case generator::Shape::Sine: return mid + half * std::sin(2 * Pi * p);
@@ -239,12 +284,40 @@ double SimBackend::generatorVolts(double t) const {
     }
 }
 
+double SimBackend::generatorHz() const {
+    const double actual = generator_.applied.actualHz.value();
+    return actual > 0 ? actual : generator_.requested.frequencyHz.value();
+}
+
+void SimBackend::generatorChanged() {
+    constexpr unsigned Steps = 1024;
+    const double hz = generatorHz();
+    double sum = 0;
+    if (generator_.enabled && hz > 0)
+        for (unsigned i = 0; i < Steps; ++i) sum += generatorVolts((i + .5) / Steps / hz);
+    generatorMean_ = sum / Steps;
+}
+
+// A Generator input through its DUT: the mean at H(0), the rest at H(f) of the fundamental, as a
+// gain and a time shift (the phase).
+double SimBackend::source(unsigned c, double t) const {
+    const auto &s = inputs_[c];
+    if (s.shape != Signal::Shape::Generator) return s.clean(t, 0);
+    if (s.filter == Signal::Filter::None) return generatorVolts(t);
+    const double hz = generatorHz();
+    if (!generator_.enabled || !(hz > 0)) return 0;
+    const auto h = s.response(hz);
+    const double shift = std::arg(h) / (2 * Pi * hz);
+    return generatorMean_ * s.response(0).real() + std::abs(h) * (generatorVolts(t + shift) - generatorMean_);
+}
+
 // The front end: the tip's volts as the ADC sees them (AC coupling removes the mean of a periodic input).
 double SimBackend::analog(unsigned c, double t) {
     const auto &s = inputs_[c];
-    double v = s.clean(t, generatorVolts(t));
+    double v = source(c, t);
     if (request_.frontend.coupling[c] == scope::Coupling::Ac) {
         if (s.shape == Signal::Shape::Dc) v = 0;
+        else if (s.shape == Signal::Shape::Generator) v -= generatorMean_ * s.response(0).real();
         else if (s.periodic()) {
             const double mean = s.shape == Signal::Shape::Pulse ? s.offset + s.amplitude * s.duty
                               : s.shape == Signal::Shape::Square ? s.offset + s.amplitude * (2 * s.duty - 1) : s.offset;
@@ -269,7 +342,7 @@ bool SimBackend::findTrigger(double from, double &crossing) const {
     const bool ac = request_.frontend.coupling[c] == scope::Coupling::Ac;
     constexpr unsigned Steps = 4096;
     double codes[Steps], mean = 0;
-    for (unsigned i = 0; i < Steps; ++i) { codes[i] = s.clean(i * period / Steps, generatorVolts(i * period / Steps)); mean += codes[i]; }
+    for (unsigned i = 0; i < Steps; ++i) { codes[i] = source(c, i * period / Steps); mean += codes[i]; }
     mean /= Steps;
     double low = 1e9, high = -1e9;
     for (auto &v : codes) {
@@ -312,9 +385,9 @@ void SimBackend::fill(Record &record, double start, uint32_t samples, uint32_t f
     (void)last;
 }
 
-void SimBackend::publish(Record &record) {
+void SimBackend::publish(Record &record, double startSeconds) {
     record.metadata.sequence = ++sequence_;
-    record.metadata.timestampUs = uint64_t(nowMs_) * 1000;
+    record.metadata.timestampUs = uint64_t(std::llround(std::max(0.0, startSeconds) * 1e6));
     record.valid = true;
     published_ = record;
     publishedSequence_ = record.metadata.sequence;
@@ -347,7 +420,7 @@ void SimBackend::captureTick(uint32_t nowMs) {
     building_.metadata.forced = forced_ && !triggered;
     if (triggered) { building_.metadata.triggered = true; building_.metadata.triggerIndex = pre; building_.metadata.triggerEdge = {request_.trigger.level, request_.trigger.channel, request_.trigger.edge == scope::Edge::Rising, true}; }
     fill(building_, start, n);
-    publish(building_);
+    publish(building_, start);
     forced_ = false;
     if (request_.trigger.mode == scope::TriggerMode::Single) { held_ = true; singleDone_ = true; capture_ = Capture::Idle; return; }
     readyAt_ = now + (options_.frameOverheadMs + options_.frameOverheadPerPointUs * n / 1000.0) / 1000.0;
@@ -366,12 +439,13 @@ void SimBackend::rollTick(uint32_t nowMs) {
     building_.metadata.samples = building_.metadata.ring = samples;
     building_.metadata.rollPhase = total - samples;
     building_.metadata.pretriggerKnown = false;
-    fill(building_, rollStart_ + double(total - samples) / rollRate_, samples);
-    publish(building_);
+    const double first = rollStart_ + double(total - samples) / rollRate_;
+    fill(building_, first, samples);
+    publish(building_, first);
 }
 
 bool SimBackend::autoScale() {
-    if (!scopeServed() || operation_ != MeterOp::None) return false;
+    if (!scopeServed() || operation_ != MeterOp::None || bodeOwns()) return false;
     // AutoSetup (about 1.5 s on the instrument): V/div for about 6 divisions, a time base with about
     // two periods on screen, the trigger at the middle of the trigger channel's swing.
     auto r = request_;
@@ -380,7 +454,7 @@ bool SimBackend::autoScale() {
         double low = 1e9, high = -1e9;
         for (unsigned i = 0; i < 2000; ++i) {
             const double t = i / 2000.0 / std::max(1.0, inputs_[c].hertz);
-            const double v = inputs_[c].clean(t, generatorVolts(t)) * r.probeDenominator[c] / r.probeNumerator[c];
+            const double v = source(c, t) * r.probeDenominator[c] / r.probeNumerator[c];
             low = std::min(low, v); high = std::max(high, v);
         }
         const double span = std::max(high - low, 0.02);
@@ -402,7 +476,7 @@ bool SimBackend::autoScale() {
     double crossing;
     if (!findTrigger(0, crossing)) {
         const auto &ch = config_.channels[t];
-        const double v = inputs_[t].clean(0, generatorVolts(0));
+        const double v = source(t, 0);
         request_.trigger.level = int16_t(std::clamp(std::lround(ch.zeroCode + v / (ch.voltsPerCode * ch.probeNumerator / ch.probeDenominator)), -120L, 120L));
     }
     operation_ = MeterOp::None;
@@ -413,6 +487,7 @@ bool SimBackend::autoScale() {
 
 const scope::FrameView *SimBackend::frame(bool refresh) {
     if (refresh) releaseFrame();
+    if (bodeOwns()) { releaseFrame(); return nullptr; } // Not a sweep's record: its lease would hold the capture.
     if (!scopeServed()) return nullptr;
     if (!leaseValid_) {
         // acquireScope: the newest record; while running only one captured since the last arm,
@@ -479,6 +554,8 @@ bool SimBackend::parallel(bool enabled) {
 bool SimBackend::screen(MeasurementMode mode) {
     if (unsigned(mode) >= unsigned(MeasurementMode::Count)) return false;
     if (mode == mode_) return true;
+    if (bode_ && !bodeRestore()) return false; // A mode change closes Bode once its originals are back.
+    bodeClose();
     mode_ = mode;
     if (scopeServed() && !held_) arm(nowMs_);
     return true;
@@ -488,19 +565,26 @@ scpi::InstrumentFeatures SimBackend::instrumentFeatures() const { return {board:
 const char *SimBackend::version() const { return OPENOSC_VERSION; }
 
 // ---- Generator ---------------------------------------------------------------------------------
-bool SimBackend::configureGenerator(const generator::Settings &settings) {
+bool SimBackend::configureGenerator(const generator::Settings &settings) { return !bodeOwns() && applyGenerator(settings); }
+bool SimBackend::output(bool enabled) { return !bodeOwns() && applyOutput(enabled); }
+
+bool SimBackend::applyGenerator(const generator::Settings &settings) {
     if (!settings.valid()) return false;
     generator::OutputPlan applied;
     // The ZT706S module: the engine already checked the setting with ModuleCapabilities::accepts.
     if (!ModuleGenerator && !generator::OutputPlan::calculate(settings, generator_.timerHz, applied)) return false;
+    // The module plays what it was asked (nominal: its own clock's rounding is not modelled).
+    if (ModuleGenerator) applied.actualHz = {settings.frequencyHz.numerator, settings.frequencyHz.denominator};
     generator_.requested = settings; generator_.applied = applied;
     generator_.status = DataStatus::Busy; generatorSettleMs_ = nowMs_ + 120;
+    generatorChanged();
     if (configValid_) plan(request_, config_);
     return true;
 }
-bool SimBackend::output(bool enabled) {
+bool SimBackend::applyOutput(bool enabled) {
     generator_.enabled = enabled;
     generator_.status = DataStatus::Busy; generatorSettleMs_ = nowMs_ + 60;
+    generatorChanged();
     if (configValid_) plan(request_, config_); // The DAC's DMA halves the capture rate.
     return true;
 }
@@ -725,6 +809,7 @@ void SimBackend::tick(uint32_t nowMs) {
         else if (capture_ == Capture::Rolling) rollTick(nowMs);
     }
     meterTick(nowMs);
+    if (bode_) bodeTick();
 }
 
 std::string SimBackend::status() const {
@@ -765,7 +850,7 @@ int16_t SimBackend::settingWrite(const char *path, const char *value, bool &capt
     capture = false;
     const auto *setting = SettingPaths::find(path);
     if (!setting) return -224;
-    if (autoBusy_) return -221;
+    if (autoBusy_ || bodeOwns()) return -221;
     if (SettingPaths::runMode(*setting)) return -221; // Remote keeps 200 MHz and the user's profile.
     Preferences chosen;
     bool changes = false;

@@ -12,6 +12,7 @@
 // goes away gets engine.idle() and closeFile(), as a USB host that is gone.
 #include "sim_backend.hpp"
 #include "openosc/scpi/engine.hpp"
+#include <algorithm>
 #include <arpa/inet.h>
 #include <cerrno>
 #include <chrono>
@@ -68,6 +69,8 @@ void usage() {
         "  --transport usb|wifi   usb: a profile change (SYST:MODE) drops the link and re-enumerates (default)\n"
         "  --reenumerate-ms N     time the instrument is gone after a profile change or DROP (default 1500)\n"
         "  --drop-after-ms N      drop the link N ms after each connect (link drop test)\n"
+        "  --envelope-stall-ms N  hold the main loop N ms for each WAV:ENV? (a ZT703S at 0.23.18 takes\n"
+        "                         about 1055 ms; default 0)\n"
         "  --ch1 \"SPEC\" --ch2 \"SPEC\"  input signals, e.g. \"SINE 1000 1 0\" (see README)\n"
         "  --zt706s               the board is chosen at build time: OPENOSC_BOARD=706 build.sh\n"
         "  --storage DIR|none     the meter's files (MMEM): DIR stands in for /openosc (default: a new\n"
@@ -80,7 +83,7 @@ int main(int argc, char **argv) {
     emu::Options options;
     std::string bind = "0.0.0.0", ch1, ch2, storage;
     int port = 5025, controlPort = 5026;
-    long bandwidth = 900000, reenumerateMs = 1500, dropAfterMs = 0;
+    long bandwidth = 900000, reenumerateMs = 1500, dropAfterMs = 0, envelopeStallMs = 0;
     bool usbTransport = true;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -92,6 +95,7 @@ int main(int argc, char **argv) {
         else if (a == "--transport") usbTransport = std::string(next()) != "wifi";
         else if (a == "--reenumerate-ms") reenumerateMs = std::atol(next());
         else if (a == "--drop-after-ms") dropAfterMs = std::atol(next());
+        else if (a == "--envelope-stall-ms") envelopeStallMs = std::max(0L, std::atol(next()));
         else if (a == "--ch1") ch1 = next();
         else if (a == "--ch2") ch2 = next();
         else if (a == "--trace") options.trace = true;
@@ -132,7 +136,21 @@ int main(int argc, char **argv) {
     std::deque<ControlClient> controls;
     std::deque<uint8_t> input;   // Bytes the host sent that the engine has not taken yet.
     std::string pendingOut;      // A transfer the socket has not taken yet.
-    std::string traceLine;
+    std::string traceLine, commandLine;
+    // A command line that asks for the envelope (WAV:ENV?, WAVeform:ENVelope?, in a compound line too).
+    const auto envelope = [](std::string line) {
+        for (auto &c : line) c = char(std::toupper(uint8_t(c)));
+        size_t at = 0;
+        while (at < line.size()) {
+            size_t end = line.find(';', at);
+            if (end == std::string::npos) end = line.size();
+            std::string part = line.substr(at, end - at);
+            part.erase(0, part.find_first_not_of(" :"));
+            if (part.rfind("WAV:ENV", 0) == 0 || part.rfind("WAVEFORM:ENV", 0) == 0) return true;
+            at = end + 1;
+        }
+        return false;
+    };
     uint32_t connectedAt = 0, goneUntil = 0;
     bool wasMeterProfile = backend.meterProfileNow();
     double credit = 0;
@@ -244,10 +262,18 @@ int main(int argc, char **argv) {
             const ssize_t n = ::recv(host, buffer, sizeof buffer, 0);
             if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) { dropHost("the host closed the connection", 0); continue; }
             if (n > 0) { input.insert(input.end(), buffer, buffer + n); bytesIn += uint64_t(n); }
+            bool stall = false;
             while (!input.empty() && engine.feed(input.front(), now)) {
-                if (options.trace) { const char c = char(input.front()); if (c == '\n') { std::fprintf(stderr, "> %s\n", traceLine.c_str()); traceLine.clear(); } else if (c != '\r' && traceLine.size() < 200) traceLine += c; }
+                const char c = char(input.front());
+                if (options.trace) { if (c == '\n') { std::fprintf(stderr, "> %s\n", traceLine.c_str()); traceLine.clear(); } else if (c != '\r' && traceLine.size() < 200) traceLine += c; }
+                if (envelopeStallMs) {
+                    if (c == '\n') { stall = stall || envelope(commandLine); commandLine.clear(); }
+                    else if (c != '\r' && commandLine.size() < 256) commandLine += c;
+                }
                 input.pop_front();
             }
+            // The firmware computes the envelope in its main loop: nothing else runs meanwhile (USB, capture, DMM).
+            if (stall) std::this_thread::sleep_for(std::chrono::milliseconds(envelopeStallMs));
             // One transfer a pass, within the bandwidth's credit.
             const uint32_t t = millis();
             credit = bandwidth ? std::min<double>(credit + double(t - lastCredit) * double(bandwidth) / 1000.0, 4.0 * TransferBytes) : 1e12;

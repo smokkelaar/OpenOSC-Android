@@ -332,4 +332,89 @@ class FirmwareEmulatorTest : EmulatorHarness("OPENOSC_EMULATOR", "openosc.emulat
         assertTrue(meter.error.value?.startsWith("Thermocouple") != true, "${meter.error.value}")
         meter.stop()
     }
+    /**
+     * Analyze > Bode as the app drives it, with the scope streaming on the same link: the firmware's own
+     * sweep measures an RC low pass (1 kHz) in the emulator, and the phone's analysis finds its corner.
+     */
+    @Test
+    fun bodeSweepOfAnRcLowPass() = runBlocking {
+        control("CH1 GEN")
+        control("CH2 GEN LP 1000")
+        val s = tracedSession()
+        val engine = ScopeEngine(s, scope)
+        engine.start()
+        expect("a frame", 5000) { engine.frame.first { it != null } }
+        val bode = org.openosc.core.bode.BodeControl(s, scope)
+        bode.start(200)
+        bode.action("OPEN")
+        val rows = expect("the setup rows", 8000) { bode.setup.first { r -> r.any { it.key == "DENSITY" } } }
+        assertEquals(listOf("START", "STOP", "DENSITY", "SETTLE", "AVERAGES", "DRIVE"), rows.map { it.key })
+        assertEquals("100Hz", rows.first { it.key == "START" }.let { it.options[it.index] })
+        assertEquals("100kHz", rows.first { it.key == "STOP" }.let { it.options[it.index] })
+        bode.setRow("DENSITY", 0) // 5 a decade: 16 points.
+        expect("5 points a decade", 5000) { while (s.query("BODE:CONT? DENSITY") != "0,\"5\"") delay(50) }
+        bode.action("RUN")
+        expect("the sweep to start", 5000) { bode.status.first { it?.running == true } }
+        val done = expect("the sweep to finish", 60000) { bode.status.first { it != null && !it.running && it.measured > 0 } }!!
+        assertEquals("DONE", done.state, "${bode.message.value}")
+        assertEquals(16, done.points)
+        assertTrue(bode.setup.value.isNotEmpty(), "the setup stays on show after the sweep")
+        val data = expect("all points", 5000) { bode.data.first { it != null && it.points.size == 16 } }!!
+        assertTrue(data.points.all { it.gainDb != null && it.phaseDeg != null }, "flags ${data.points.map { it.flags }}")
+        val at1k = data.points.first { kotlin.math.abs(it.freq - 1000) < 1 }
+        assertEquals(-3.01, at1k.gainDb!!, 0.2)
+        assertEquals(-45.0, at1k.phaseDeg!!, 2.0)
+        val summary = assertNotNull(org.openosc.core.bode.BodeAnalysis.analyze(data.points))
+        assertEquals(org.openosc.core.bode.FilterKind.LOW_PASS, summary.kind)
+        assertEquals(1000.0, summary.highCornerHz!!, 30.0)
+        assertEquals(1, summary.order)
+        assertEquals(-20.0, summary.slopeDbPerDecade!!, 2.0)
+        assertEquals(1.0 / (2 * Math.PI * 1000), summary.timeConstant!!, 5e-6)
+
+        // Closing the panel gives the scope and the generator back as they were.
+        bode.action("EXIT")
+        expect("the generator off again", 5000) { while (s.query("OUTP?") != "0") delay(50) }
+        val after = engine.frame.value
+        expect("frames again", 8000) { engine.frame.first { it != null && it !== after } }
+        bode.stop()
+        engine.stop()
+    }
+    /** STOP halfway: the points so far stay, and the generator and the capture are the user's again. */
+    @Test
+    fun bodeStoppedHalfwayGivesTheInstrumentBack() = runBlocking {
+        control("CH1 GEN")
+        control("CH2 GEN NOTCH 2000 2")
+        val s = tracedSession()
+        val errors = errorsOf(s)
+        assertTrue(s.commandResult("SOUR:FUNC SQU").isEmpty())
+        assertTrue(s.commandResult("SOUR:FREQ 5000").isEmpty())
+        assertTrue(s.commandResult("OUTP ON").isEmpty())
+        val engine = ScopeEngine(s, scope)
+        engine.start()
+        expect("a frame", 5000) { engine.frame.first { it != null } }
+        val bode = org.openosc.core.bode.BodeControl(s, scope)
+        bode.start(200)
+        bode.action("OPEN")
+        expect("the setup rows", 8000) { bode.setup.first { it.isNotEmpty() } }
+        bode.action("RUN")
+        expect("four points", 30000) { bode.status.first { it != null && it.measured >= 4 } }
+        // The setup is the sweep's while it runs.
+        assertTrue(s.commandResult("BODE:CONT DENSITY,0").any { it.startsWith("-221") })
+        bode.action("STOP")
+        val stopped = expect("the sweep to stop", 5000) { bode.status.first { it?.state == "STOPPED" } }!!
+        assertTrue(stopped.measured in 4 until stopped.points, "$stopped")
+        val data = expect("the points so far", 5000) { bode.data.first { it != null && it.points.size == stopped.measured } }!!
+        assertEquals(stopped.measured, data.points.size)
+        assertTrue(data.points.all { it.gainDb != null }, "flags ${data.points.map { it.flags }}")
+        assertEquals("SQU", s.query("SOUR:FUNC?"))
+        assertEquals(5000.0, s.query("SOUR:FREQ?")!!.toDouble(), 0.01)
+        assertEquals("1", s.query("OUTP?"))
+        bode.action("EXIT")
+        val after = engine.frame.value
+        expect("frames again", 8000) { engine.frame.first { it != null && it !== after } }
+        assertTrue(bode.message.value == null, "${bode.message.value}")
+        assertTrue(errors.none { !it.startsWith("-221") }, "errors: $errors")
+        bode.stop()
+        engine.stop()
+    }
 }

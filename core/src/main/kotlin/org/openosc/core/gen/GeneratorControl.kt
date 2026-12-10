@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.openosc.core.proto.Parsers
 import org.openosc.core.scope.Units
+import org.openosc.core.scpi.InOrder
 import org.openosc.core.scpi.ScpiSession
 
 enum class GenShape(val scpi: String, val label: String) {
@@ -47,6 +48,9 @@ class GeneratorControl(private val session: ScpiSession, private val scope: Coro
 
     /** Why the last setting was not taken (the meter keeps what it had), or null. */
     val message: StateFlow<String?> = _message
+
+    /** The settings reach the meter in the order they were made. */
+    private val settings = InOrder(scope) { _message.value = it.message }
 
     private suspend fun amplitudeInVolts(): Boolean {
         _hasAmplitude.value?.let { return it }
@@ -203,9 +207,9 @@ class GeneratorControl(private val session: ScpiSession, private val scope: Coro
     }
 
     private fun set(change: (GeneratorState) -> GeneratorState, cmd: String) {
-        val before = _state.value
+        val before = _state.value // As the meter has it once the settings before this one are in.
         _state.value = change(before)
-        scope.launch {
+        settings.submit {
             val errs = session.commandResult(cmd)
             _message.value = errs.firstOrNull()?.let { refusal(cmd, it, before) }
             refreshNow()

@@ -1,7 +1,11 @@
 package org.openosc.core
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.openosc.core.bode.BodeAnalysis
+import org.openosc.core.bode.BodeControl
+import org.openosc.core.bode.FilterKind
 import org.openosc.core.dmm.MeterControl
 import org.openosc.core.dmm.MeterFunction
 import org.openosc.core.gen.GenShape
@@ -9,6 +13,7 @@ import org.openosc.core.gen.GeneratorControl
 import org.openosc.core.scope.ScopeEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -69,5 +74,35 @@ class Zt706sEmulatorTest : EmulatorHarness("OPENOSC_EMULATOR_706", "openosc.emul
         assertEquals(5.0123, dc.value!!, 0.005) // 66000 counts: four decimals on the 6.6 V range.
         meter.stop()
         engine.stop()
+    }
+    /** Bode on the module's sine: one drive (the GEN amplitude), up to 10 MHz at 3 V; a band pass (10 kHz, Q 5) found. */
+    @Test
+    fun bodeSweepOfABandPass() = runBlocking {
+        control("CH1 GEN")
+        control("CH2 GEN BP 10000 5")
+        val s = tracedSession()
+        val bode = BodeControl(s, scope)
+        bode.start(200)
+        bode.action("OPEN")
+        val rows = expect("the setup rows", 8000) { bode.setup.first { r -> r.any { it.key == "DRIVE" } } }
+        val drive = rows.first { it.key == "DRIVE" }
+        assertEquals(listOf("GEN: 3.0 V"), drive.options)
+        val start = rows.first { it.key == "START" }
+        assertEquals("10MHz", start.options.last())
+        bode.setRow("START", start.options.indexOf("1kHz"))
+        expect("the start at 1 kHz", 5000) { while (s.query("BODE:CONT? START") != "9,\"1kHz\"") delay(50) }
+        bode.action("RUN")
+        expect("the sweep to start", 5000) { bode.status.first { it?.running == true } }
+        val done = expect("the sweep to finish", 60000) { bode.status.first { it != null && !it.running && it.measured > 0 } }!!
+        assertEquals("DONE", done.state, "${bode.message.value}")
+        assertEquals(21, done.points)
+        val data = expect("all points", 5000) { bode.data.first { it != null && it.points.size == 21 } }!!
+        val summary = assertNotNull(BodeAnalysis.analyze(data.points))
+        assertEquals(FilterKind.BAND_PASS, summary.kind)
+        assertEquals(10000.0, summary.peakHz, 10.0)
+        assertEquals(0.0, summary.peakDb, 0.3)
+        assertTrue(summary.lowCornerHz!! in 8500.0..9500.0 && summary.highCornerHz!! in 10500.0..11800.0, "$summary")
+        bode.action("EXIT")
+        bode.stop()
     }
 }
