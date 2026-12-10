@@ -94,6 +94,10 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
                 CheckKind.PWM -> Checks.pwm(m)
                 CheckKind.OSCILLATOR -> Checks.oscillator(m, nominal, p?.insight?.takeIf { it.channel == 1 })
                 CheckKind.LOGIC -> Checks.logic(m, family)
+                CheckKind.STEP -> {
+                    val t = p?.traces?.get(1)
+                    remember(p, nominal) { Checks.stepResult(t?.let { Checks.stepFit(it.samples(), it.dt) }, nominal) }
+                }
                 CheckKind.BOUNCE -> {
                     val captured = status?.stopped == true
                     val t = p?.traces?.get(1)
@@ -124,17 +128,35 @@ fun ChecksPanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
             return@Panel
         }
         Text(k.hint, color = Palette.textDim, fontSize = 12.sp)
-        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR) {
+        if (k == CheckKind.RIPPLE || k == CheckKind.OSCILLATOR || k == CheckKind.STEP) {
             OutlinedTextField(
                 value = nominalText,
                 onValueChange = { nominalText = it },
-                label = { Text(if (k == CheckKind.RIPPLE) "Nominal DC voltage, e.g. 12" else "Nominal frequency, e.g. 16M or 32.768k") },
+                label = {
+                    Text(
+                        when (k) {
+                            CheckKind.RIPPLE -> "Nominal DC voltage, e.g. 12"
+                            CheckKind.OSCILLATOR -> "Nominal frequency, e.g. 16M or 32.768k"
+                            else -> "Resistor (optional), e.g. 10k: gives C = τ/R"
+                        },
+                    )
+                },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
         if (k == CheckKind.LOGIC || k == CheckKind.BOUNCE) {
             ChoiceRow(null, LogicFamily.entries, family, { it.label }) { family = it }
+        }
+        if (k == CheckKind.STEP) {
+            val gen by vm.generator.collectAsState()
+            ActionButton("Generator: 100 Hz square") {
+                gen?.let { g ->
+                    g.setShape(org.openosc.core.gen.GenShape.SQUARE)
+                    g.setFrequency(100.0)
+                    g.setOutput(true)
+                }
+            }
         }
         ActionButton(if (k == CheckKind.BOUNCE) "Arm" else "Set up the scope", Palette.ok) {
             applyCheckSetup(e, Checks.setup(k, nominal, family))

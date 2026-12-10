@@ -98,3 +98,36 @@ class HarmonicsTest {
 
     private fun <T> assertNotNullOrFail(v: T?): T = v ?: throw AssertionError("expected a value")
 }
+
+class StepFitTest {
+    /** A 3.3 V square wave of [period] through an RC of [tau], sampled at [dt]. */
+    private fun rc(tau: Double, period: Double, dt: Double, n: Int, noise: Double = 0.0): FloatArray {
+        val rnd = kotlin.random.Random(3)
+        var v = 0.0
+        return FloatArray(n) { i ->
+            val t = i * dt
+            val drive = if ((t / (period / 2)).toInt() % 2 == 0) 3.3 else 0.0
+            v += (drive - v) * (1 - kotlin.math.exp(-dt / tau))
+            (v + noise * rnd.nextDouble(-1.0, 1.0)).toFloat()
+        }
+    }
+
+    @Test
+    fun findsTheTimeConstant() {
+        // 10 kΩ and 100 nF: τ = 1 ms, a 10 ms square wave settles fully.
+        val f = org.openosc.core.analysis.Checks.stepFit(rc(1e-3, 10e-3, 10e-6, 2000, noise = 0.005), 10e-6)!!
+        assertEquals(1e-3, f.tau, 0.05e-3)
+        assertTrue(f.r2 > 0.98, "r2 ${f.r2}")
+        assertTrue(!f.unsettled)
+        val r = org.openosc.core.analysis.Checks.stepResult(f, 10_000.0)
+        assertEquals(org.openosc.core.analysis.Verdict.GOOD, r.verdict)
+        assertTrue(r.lines.any { it.label.startsWith("C =") && Regex("^(9[5-9](\\.\\d)?|10[0-5](\\.\\d)?) nF$").matches(it.value) }, r.lines.toString())
+    }
+
+    @Test
+    fun flagsAnEdgeThatDoesNotSettle() {
+        // τ = 2 ms against a 4 ms period: each half period is only one τ.
+        val f = org.openosc.core.analysis.Checks.stepFit(rc(2e-3, 4e-3, 10e-6, 3000), 10e-6)
+        assertTrue(f == null || f.unsettled || org.openosc.core.analysis.Checks.stepResult(f, null).verdict != org.openosc.core.analysis.Verdict.GOOD)
+    }
+}

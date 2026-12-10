@@ -40,7 +40,8 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   supply ripple (size and likely source), PWM / RC servo position / PC-fan speed command,
   crystal or oscillator (ppm deviation, overtone detection), logic levels for 1.8/3.3/5 V
   families (levels, slow edges, ringing) and switch or relay bounce (count, duration and a
-  debounce time from one capture).
+  debounce time from one capture), and an RC step response: an exponential fitted to the
+  edge gives τ, rise time, bandwidth, settling time and, with R entered, C or L.
 
 **Multimeter**
 - Big reading, every function, auto range, REL, HOLD, min/max/mean/σ and a trend chart.

@@ -32,6 +32,10 @@ enum class CheckKind(val title: String, val hint: String) {
     OSCILLATOR("Crystal or oscillator", "CH1 on the oscillator output (a 10× probe disturbs a crystal least). Enter the nominal frequency."),
     LOGIC("Logic levels", "CH1 on a digital signal. Pick the logic family to check levels, edges and ringing."),
     BOUNCE("Switch or relay bounce", "CH1 on the contact with a pull-up. Arms a single capture on the falling edge; press the button."),
+    STEP(
+        "RC step response",
+        "CH1 on the capacitor of an RC (or a circuit's output) while a square wave drives it, such as the generator's. Enter R to get C (or L for an RL).",
+    ),
 }
 
 enum class LogicFamily(val label: String, val supply: Double, val vohMin: Double, val volMax: Double) {
@@ -62,6 +66,7 @@ object Checks {
             CheckSetup(ac = true, voltsPerDiv = 0.5, secondsPerDiv = timeFor(nominal, 3.0), triggerLevel = 0.0)
         }
         CheckKind.LOGIC -> CheckSetup(ac = false, voltsPerDiv = ceil125(family.supply / 4), secondsPerDiv = 10e-6, triggerLevel = family.supply / 2)
+        CheckKind.STEP -> CheckSetup(ac = false, voltsPerDiv = 1.0, secondsPerDiv = 1e-3, triggerLevel = 1.0, auto = true)
         CheckKind.BOUNCE -> CheckSetup(
             ac = false, voltsPerDiv = ceil125(family.supply / 4), secondsPerDiv = 1e-3, triggerLevel = family.supply / 2,
             triggerRising = false, single = true, triggerPositionPercent = 10.0,
@@ -293,6 +298,150 @@ object Checks {
 
     /** Twice the measured bounce, rounded up to a whole millisecond, at least 5 ms. */
     fun debounceMs(durationS: Double): Int = maxOf(5, ceil(durationS * 2e3).toInt())
+
+    // ------------------------------------------------------------------ step response
+
+    /** An exponential fitted to one edge: v(t) = final + (start − final)·e^(−t/τ). */
+    data class StepFit(
+        val tau: Double,
+        val rising: Boolean,
+        val startV: Double,
+        val finalV: Double,
+        /** How well ln|final − v| follows a straight line (1 = a perfect single pole). */
+        val r2: Double,
+        /** Overshoot past the final level, as a share of the step. */
+        val overshoot: Double,
+        /** The edge did not settle before the next one (still moving at the end). */
+        val unsettled: Boolean,
+    )
+
+    /**
+     * Fits the clearest edge in a trace: finds where it leaves the start level, takes the
+     * settled level before the next edge as the final value, and fits ln|final − v| against
+     * time between 10 % and 90 % of the step.
+     */
+    fun stepFit(v: FloatArray, dt: Double): StepFit? {
+        val n = v.size
+        if (n < 32) return null
+        val sorted = v.sortedArray()
+        val lo = sorted[(n * 0.03).toInt()].toDouble()
+        val hi = sorted[(n * 0.97).toInt().coerceAtMost(n - 1)].toDouble()
+        val span = hi - lo
+        if (span <= 0 || span < 1e-4) return null
+        val mid = (lo + hi) / 2
+        var best: StepFit? = null
+        var bestLen = 0
+        var k = 1
+        while (k < n) {
+            val up = v[k - 1] < mid && v[k] >= mid
+            val down = v[k - 1] > mid && v[k] <= mid
+            if (!up && !down) {
+                k++
+                continue
+            }
+            // The edge starts where it left its old level: walk back to the last sample near it.
+            var a = k
+            while (a > 0 && (if (up) v[a - 1] < v[a] else v[a - 1] > v[a]) && abs(v[a - 1] - (if (up) lo else hi)) > 0.02 * span) a--
+            // It ends where the next edge starts: find that edge's mid crossing, then walk back
+            // to where it left this level.
+            var b = k + 1
+            while (b < n && !(if (up) v[b - 1] > mid && v[b] <= mid else v[b - 1] < mid && v[b] >= mid)) b++
+            var end = b.coerceAtMost(n - 1)
+            if (b < n) {
+                while (end > k + 1 && (if (up) v[end - 1] > v[end] else v[end - 1] < v[end]) && abs(v[end - 1] - (if (up) hi else lo)) > 0.02 * span) end--
+            } else {
+                end = n
+            }
+            val len = end - a
+            if (len > bestLen && len >= 16) {
+                fit(v, a, end, up, dt, span)?.let {
+                    best = it
+                    bestLen = len
+                }
+            }
+            k = b
+        }
+        return best
+    }
+
+    private fun fit(v: FloatArray, a: Int, b: Int, rising: Boolean, dt: Double, span: Double): StepFit? {
+        val len = b - a
+        val tail = maxOf(3, len / 8)
+        var tailMean = 0.0
+        for (i in b - tail until b) tailMean += v[i]
+        tailMean /= tail
+        val start = v[a].toDouble()
+        if (abs(tailMean - start) < 0.3 * span) return null
+        // Still moving over the tail: the final value is a guess.
+        val drift = abs(v[b - 1] - v[b - tail]) / abs(tailMean - start)
+        // The tail sits a little short of the asymptote; a few rounds of fit-and-extrapolate fix that.
+        var final = tailMean
+        var tau = 0.0
+        var r2 = 0.0
+        val tc = (len - tail / 2.0) * dt
+        repeat(4) {
+            val step = final - start
+            val xs = ArrayList<Double>()
+            val ys = ArrayList<Double>()
+            for (i in a until b) {
+                val frac = (v[i] - start) / step
+                if (frac in 0.1..0.9) {
+                    xs += (i - a) * dt
+                    ys += kotlin.math.ln(abs(final - v[i]))
+                }
+            }
+            if (xs.size < 4) return null
+            val mx = xs.average()
+            val my = ys.average()
+            var sxy = 0.0
+            var sxx = 0.0
+            var syy = 0.0
+            for (i in xs.indices) {
+                sxy += (xs[i] - mx) * (ys[i] - my)
+                sxx += (xs[i] - mx) * (xs[i] - mx)
+                syy += (ys[i] - my) * (ys[i] - my)
+            }
+            if (sxx <= 0 || sxy >= 0) return null
+            tau = -sxx / sxy
+            r2 = if (syy > 0) (sxy * sxy) / (sxx * syy) else 0.0
+            val e = kotlin.math.exp(-tc / tau)
+            if (e > 0.3) return@repeat
+            final = (tailMean - start * e) / (1 - e)
+        }
+        var peak = 0.0
+        for (i in a until b) {
+            val past = (v[i] - final) * (if (rising) 1 else -1)
+            if (past > peak) peak = past
+        }
+        return StepFit(tau, rising, start, final, r2, peak / abs(final - start), drift > 0.03)
+    }
+
+    /** The verdict for a step fit; [ohms] (optional) turns τ into C = τ/R and L = τ·R. */
+    fun stepResult(f: StepFit?, ohms: Double?): CheckResult {
+        if (f == null) return waiting("Waiting for a clear edge (a square wave into the RC).")
+        val tr = 2.197 * f.tau
+        val lines = buildList {
+            add(CheckLine("Time constant τ", fmt(f.tau, "s", 3), if (f.r2 > 0.98) Verdict.GOOD else Verdict.INFO))
+            add(CheckLine("Step", "${fmt(f.startV, "V")} → ${fmt(f.finalV, "V")}"))
+            add(CheckLine("10–90 %", fmt(tr, "s", 3)))
+            add(CheckLine("Bandwidth ≈", fmt(0.35 / tr, "Hz", 3)))
+            add(CheckLine("Corner 1/(2πτ)", fmt(1 / (2 * Math.PI * f.tau), "Hz", 3)))
+            add(CheckLine("Settles to 1 %", fmt(4.6 * f.tau, "s", 3)))
+            if (ohms != null && ohms > 0) {
+                add(CheckLine("C = τ/R", fmt(f.tau / ohms, "F", 3)))
+                add(CheckLine("or L = τ·R", fmt(f.tau * ohms, "H", 3)))
+            }
+            add(CheckLine("Fit", "${"%.3f".format(f.r2)} (1 = single pole)"))
+            if (f.overshoot > 0.03) add(CheckLine("Overshoot", "${"%.0f".format(f.overshoot * 100)} %", Verdict.WARN))
+        }
+        val (summary, verdict) = when {
+            f.overshoot > 0.05 -> "Overshoot of ${"%.0f".format(f.overshoot * 100)} %: more than one pole (ringing), τ is a rough figure." to Verdict.WARN
+            f.unsettled -> "The edge has not settled before the next one: use a slower square wave or time base." to Verdict.WARN
+            f.r2 > 0.98 -> "Clean single-pole response, τ = ${fmt(f.tau, "s", 3)}." to Verdict.GOOD
+            else -> "Not a clean exponential (fit ${"%.2f".format(f.r2)}): τ is approximate." to Verdict.INFO
+        }
+        return CheckResult(summary, verdict, lines)
+    }
 
     private fun waiting(text: String = "Waiting for a signal…") = CheckResult(text, Verdict.INFO, emptyList())
 }
