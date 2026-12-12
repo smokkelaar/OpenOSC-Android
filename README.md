@@ -1,5 +1,7 @@
 # OpenOSC Android
 
+> **Questions about this repository?** Join [Server of Smokkelaar](https://discord.gg/XTkCwmTa97) and use `#openosc`. Dutch and English are welcome.
+
 An Android app for the ZOYI ZT703S and ZT706S scopemeters running
 [OpenOSC](https://github.com/bve/OpenOSC) firmware. The meter is the analog front end;
 the phone is the screen, the controls and the extra computing power.
