@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.openosc.android.AppViewModel
@@ -36,14 +37,16 @@ import org.openosc.core.dsp.Measurement
 import org.openosc.core.gen.Arb
 import org.openosc.core.gen.ArbShape
 import org.openosc.core.gen.GeneratorControl
+import org.openosc.core.gen.SerialMessage
+import org.openosc.core.gen.SerialParity
 import org.openosc.core.scope.Units
 import kotlin.math.roundToInt
 
-private enum class ArbSource(val label: String) { LIBRARY("Library"), DRAW("Draw"), SCOPE("From the scope") }
+private enum class ArbSource(val label: String) { LIBRARY("Library"), DRAW("Draw"), SCOPE("From the scope"), SERIAL("Serial message") }
 
 /**
- * The arbitrary waveform designer: pick a shape, draw one with a finger, or take a period
- * of what the scope shows, and play it on the generator (SOUR:ARB:DATA).
+ * The arbitrary waveform designer: pick a shape, draw one with a finger, take a period of
+ * what the scope shows or write a serial message, and play it on the generator (SOUR:ARB:DATA).
  */
 @Composable
 fun ArbEditor(vm: AppViewModel, g: GeneratorControl, model: String) {
@@ -56,12 +59,20 @@ fun ArbEditor(vm: AppViewModel, g: GeneratorControl, model: String) {
     var onePeriod by remember { mutableStateOf(true) }
     var freqText by remember { mutableStateOf("1k") }
     var captured by remember { mutableStateOf<FloatArray?>(null) }
+    var serialText by remember { mutableStateOf("Hello\\r\\n") }
+    var baud by remember { mutableStateOf(9600) }
+    var parity by remember { mutableStateOf(SerialParity.NONE) }
+    var inverted by remember { mutableStateOf(false) }
     val message by g.arbMessage.collectAsState()
 
+    val serial = remember(serialText, baud, parity, inverted, n) {
+        SerialMessage.bytes(serialText)?.let { SerialMessage.table(it, baud, n, Arb.minPoints(model), parity, inverted = inverted) }
+    }
     val table: FloatArray = when (source) {
         ArbSource.LIBRARY -> remember(shape, n) { Arb.shape(shape, n) }
         ArbSource.DRAW -> Arb.resample(drawn, n)
         ArbSource.SCOPE -> captured?.let { Arb.resample(it, n) } ?: FloatArray(n)
+        ArbSource.SERIAL -> serial?.levels ?: FloatArray(0)
     }
 
     Column {
@@ -88,6 +99,27 @@ fun ArbEditor(vm: AppViewModel, g: GeneratorControl, model: String) {
                 Text(
                     captured?.let { "Captured ${it.size} samples; played back as $n points." } ?: "Record any signal with the scope and play it back with the generator.",
                     color = Palette.textDim,
+                    fontSize = 12.sp,
+                )
+            }
+            ArbSource.SERIAL -> {
+                OutlinedTextField(
+                    value = serialText,
+                    onValueChange = { serialText = it },
+                    label = { Text("Message") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("serial-message"),
+                )
+                ChoiceRow("Baud", listOf(1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200), baud, { "$it" }) { baud = it }
+                ChoiceRow("Parity", SerialParity.entries, parity, { it.label }) { parity = it }
+                SwitchRow("Inverted (idle low)", inverted) { inverted = it }
+                Text(
+                    if (serial == null) {
+                        "Not a message that fits: use up to ${SerialMessage.maxBytes(n, parity)} characters or bytes, and \\xNN with two hex digits for a byte."
+                    } else {
+                        "8 data bits, 1 stop bit, repeated with a pause. \\r, \\n, \\t, \\\\ and \\xNN work too. The high level is the generator's: measure it before you connect a chip."
+                    },
+                    color = if (serial == null) Palette.warn else Palette.textDim,
                     fontSize = 12.sp,
                 )
             }
@@ -160,7 +192,7 @@ fun ArbEditor(vm: AppViewModel, g: GeneratorControl, model: String) {
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
+            if (source != ArbSource.SERIAL) OutlinedTextField(
                 value = freqText,
                 onValueChange = { freqText = it },
                 label = { Text("Repetition frequency") },
@@ -169,12 +201,16 @@ fun ArbEditor(vm: AppViewModel, g: GeneratorControl, model: String) {
             )
             Spacer(Modifier.width(8.dp))
             ActionButton("Load and play", Palette.ok) {
-                val f = Units.parse(freqText)
+                val f = if (source == ArbSource.SERIAL) serial?.frequency else Units.parse(freqText)
                 if (f != null && f > 0) g.loadArb(Arb.toCodes(table), f)
             }
         }
         Text(
-            "$n points, full range 0–4095. On the ZT703S the DAC repeats up to about ${Units.format(6.25e6 / n, "Hz", 3)} at this length.",
+            if (source == ArbSource.SERIAL) {
+                serial?.let { "${table.size} points, ${Units.format(it.frequency, "Hz", 3)} repetition." } ?: ""
+            } else {
+                "$n points, full range 0–4095. On the ZT703S the DAC repeats up to about ${Units.format(6.25e6 / n, "Hz", 3)} at this length."
+            },
             color = Palette.textDim,
             fontSize = 12.sp,
         )

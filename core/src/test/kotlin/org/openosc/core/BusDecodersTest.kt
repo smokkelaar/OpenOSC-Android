@@ -128,7 +128,7 @@ class BusDecodersTest {
 }
 
 class DemoBusTest {
-    private fun capture(kind: String, rising: Boolean, level: Double, timeScale: Double): Pair<List<DecodedItem>, Double?> = kotlinx.coroutines.runBlocking {
+    private fun capture(kind: String, rising: Boolean, level: Double, timeScale: Double): org.openosc.core.analysis.DecodeResult = kotlinx.coroutines.runBlocking {
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
         val engine = org.openosc.core.scope.ScopeEngine(org.openosc.core.scpi.ScpiSession(org.openosc.core.demo.DemoInstrument()), scope)
         try {
@@ -147,12 +147,26 @@ class DemoBusTest {
             val cfg = when (kind) {
                 "CAN" -> DecoderConfig.Can(channel = 2)
                 "LIN" -> DecoderConfig.Lin(channel = 2)
-                else -> DecoderConfig.Uart(channel = 2)
+                "UART" -> DecoderConfig.Uart(channel = 2)
+                else -> {
+                    val p = org.openosc.core.analysis.Protocol.valueOf(kind)
+                    DecoderConfig.Custom(p, channel = if (p.secondLine != null) 1 else 2)
+                }
             }
-            Decoding.run(cfg, mapOf(2 to DisplayTrace(2, t.t0, t.dt, t.min, t.max)))
+            Decoding.run(cfg, f.traces.associate { x -> x.channel to DisplayTrace(x.channel, x.t0, x.dt, x.min, x.max) })
         } finally {
             engine.stop()
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun theDemoSendsTheOtherProtocolsToo() {
+        // One of each kind of line: bytes, pulse widths and a clock with data.
+        for ((p, text) in listOf("MODBUS" to "Unit 17", "WS2812" to "#FF2000", "SWD" to "2BA01477")) {
+            val ts = org.openosc.core.demo.ProtocolSignal.of(org.openosc.core.analysis.Protocol.valueOf(p)).timeScale
+            val s = capture(p, false, 1.65, ts).items.joinToString(" ") { it.label() }
+            assertTrue(text in s, "$p: $s")
         }
     }
 

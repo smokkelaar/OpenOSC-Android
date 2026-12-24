@@ -171,6 +171,10 @@ abstract class LargeScreenshotTour(private val size: String) {
         settle(1500)
         shot("$size-2-scope-fft")
         vm.updateProcessing { it.copy(fftChannel = 0) }
+        vm.updateView { it.copy(controlsLeft = true) }
+        settle(800)
+        shot("$size-2b-scope-left")
+        vm.updateView { it.copy(controlsLeft = false) }
         tab("METER")
         settle(2500)
         shot("$size-3-meter")

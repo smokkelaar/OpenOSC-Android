@@ -107,6 +107,23 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
             windowDirty = true
         }
 
+    private val _hdAvailable = MutableStateFlow(false)
+
+    /** The meter can send the mean of all samples behind each point (firmware 0.24 and later). */
+    val hdAvailable: StateFlow<Boolean> = _hdAvailable
+
+    /** Ask for those means: less noise and finer steps than the 8-bit samples, at twice the data. */
+    @Volatile
+    var hd = false
+        set(value) {
+            field = value
+            windowDirty = true
+        }
+
+    /** What the meter was last told. */
+    @Volatile
+    private var hdApplied = false
+
     /** Ask the instrument for its own measurements (WAV:MEAS?) a few times per second. */
     @Volatile
     var firmwareMeasurementsEnabled = false
@@ -464,7 +481,7 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
         if (!_swapped.value) st else st.copy(counterHz = st.counterHz.reversed())
 
     private fun logical(f: Frame): Frame =
-        if (!_swapped.value) f else Frame(f.seq, f.traces.map { Trace(3 - it.channel, it.pre, it.min, it.max) }.sortedBy { it.channel }, f.kind, f.receivedAtMs)
+        if (!_swapped.value) f else Frame(f.seq, f.traces.map { Trace(3 - it.channel, it.pre, it.min, it.max, it.mean) }.sortedBy { it.channel }, f.kind, f.receivedAtMs)
 
     private suspend fun readSwap() {
         lastSwapMs = now()
@@ -508,7 +525,14 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
         readStatus()
         val peak = session.query("WAV:POIN:MODE?")?.let { it != "NAN" } ?: false
         val setup = mutableListOf("WAV:MODE RAW", "WAV:FORM BYTE")
-        if (peak) setup += "WAV:POIN:MODE PEAK"
+        if (peak) {
+            // Firmware 0.24 and later also sends the mean of each bucket.
+            session.command("WAV:POIN:MODE MEAN")
+            _hdAvailable.value = session.query("WAV:POIN:MODE?")?.trim()?.uppercase() == "MEAN"
+            session.command("*CLS")
+            hdApplied = hd && _hdAvailable.value
+            setup += "WAV:POIN:MODE ${if (hdApplied) "MEAN" else "PEAK"}"
+        }
         session.commands(setup)
         windowDirty = true
         recordDirty = true
@@ -593,10 +617,18 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
         return FetchWindow(first, count, points)
     }
 
+    private suspend fun applyHd() {
+        val want = hd && _hdAvailable.value
+        if (want == hdApplied) return
+        session.command("WAV:POIN:MODE ${if (want) "MEAN" else "PEAK"}")
+        hdApplied = want
+    }
+
     private suspend fun applyWindow(): Boolean {
         val s = _settings.value ?: return false
         val rec = (if (recordDirty || _recordInfo.value == null) readRecord() else _recordInfo.value) ?: return false
         val w = computeWindow(rec, s, pointsCap, viewShift)
+        applyHd()
         session.commands(listOf("WAV:STAR ${w.start}", "WAV:STOP ${w.start + w.count - 1}", "WAV:POIN ${w.points}"))
         _window.value = w
         windowDirty = false
@@ -609,7 +641,7 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
         return s.rollAllowed && s.timeScale >= 0.2 && st.sweep == Sweep.AUTO
     }
 
-    private fun frameTimeoutMs(expectedBytes: Long = pointsCap * 4L): Long {
+    private fun frameTimeoutMs(expectedBytes: Long = pointsCap * (if (hdApplied) 8L else 4L)): Long {
         val rec = _recordInfo.value
         val recordMs = if (rec != null) (rec.count * rec.sampleInterval * 1000.0).toLong() else 1000L
         val transferMs = (expectedBytes * 1000.0 / linkBytesPerSecond.coerceAtLeast(100.0)).toLong()
@@ -757,7 +789,7 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
         val budget = deepFetchBudget / max(1, enabled)
         val points = if (rec.count <= budget) 0 else budget
         session.commands(listOf("WAV:STAR 1", "WAV:STOP ${rec.count}", "WAV:POIN $points"))
-        val expected = (if (points == 0) rec.count else points * 2).toLong() * enabled
+        val expected = (if (points == 0) rec.count else points * (if (hdApplied) 4 else 2)).toLong() * enabled
         val data = session.queryBlock("WAV:FRAM?", frameTimeoutMs(expected)) ?: return false
         if (interrupted(data)) return false
         val f = Parsers.parseFrameBlock(data, FrameKind.RECORD)?.let { logical(it) } ?: return false

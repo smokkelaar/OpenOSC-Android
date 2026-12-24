@@ -68,9 +68,21 @@ object Filters {
             MathOperation.NOTCH -> notch(f0, fs)
             else -> return null
         }
-        val d = DoubleArray(x.size) { x[it].toDouble() }
+        // The filter needs a few periods to settle. The record is mirrored at both ends, so most
+        // of that happens outside it. Mirroring adds no level the record does not have.
+        val n = x.size
+        val settle = (if (kind == MathOperation.NOTCH) 10 else 3) * fs / f0
+        val pad = settle.coerceAtMost(n - 1.0).toInt()
+        val d = DoubleArray(n + 2 * pad) { i ->
+            val k = i - pad
+            when {
+                k < 0 -> x[-k].toDouble()
+                k >= n -> x[2 * (n - 1) - k].toDouble()
+                else -> x[k].toDouble()
+            }
+        }
         pass(d, f, false)
         pass(d, f, true)
-        return FloatArray(d.size) { d[it].toFloat() }
+        return FloatArray(n) { d[it + pad].toFloat() }
     }
 }

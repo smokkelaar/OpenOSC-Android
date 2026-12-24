@@ -65,7 +65,20 @@ sealed class DecoderConfig {
         val msbFirst: Boolean = true,
         override val threshold: Float? = null,
     ) : DecoderConfig()
+
+    /** One of the [Protocol]s. With two lines, [channel] is the first and the other input the second. */
+    data class Custom(
+        val protocol: Protocol,
+        val channel: Int = 1,
+        val invert: Boolean = false,
+        /** Null: found from the signal. */
+        val baud: Double? = null,
+        override val threshold: Float? = null,
+    ) : DecoderConfig()
 }
+
+/** A filter on a channel's own trace: [kind] is a low-pass, high-pass or notch at [hz]. */
+data class ChannelFilter(val kind: MathOperation, val hz: Double)
 
 data class ProcessingOptions(
     /** Frames averaged (1 = off). */
@@ -93,6 +106,8 @@ data class ProcessingOptions(
      * sample interval is scaled by 1 + ppm·10⁻⁶, so frequencies and times come out right.
      */
     val timebasePpm: Double = 0.0,
+    /** Filters on CH1 and CH2 themselves: everything after them (math, measurements, spectrum, decoder) sees the result. */
+    val channelFilters: Map<Int, ChannelFilter> = emptyMap(),
 )
 
 /** A trace ready to draw: volts at t0 + i*dt; [max] set for min/max (peak) data. */
@@ -122,6 +137,8 @@ class ProcessedFrame(
     val power: PowerReport? = null,
     /** Equivalent-time sampling: the share of the fine grid filled, or null when it is off. */
     val etsCoverage: Double? = null,
+    /** Why the decoder may be missing something, such as too few samples per bit. */
+    val decodeNote: String? = null,
 )
 
 /**
@@ -212,13 +229,14 @@ class FrameProcessor {
         val native = Analysis.available
         if (o.averaging <= 1) resetAveraging() else accCount = minOf(accCount + 1, o.averaging)
         for (t in frame.traces) {
-            var min = t.min
-            var max = t.max
+            // With the means of the meter the trace is one fine line; without, the band of min and max.
+            var min = t.mean ?: t.min
+            var max = if (t.mean != null) null else t.max
             if (o.averaging > 1 && native) {
                 val key = Triple(t.count, t.dt, t.t0)
                 val prevKey = accKey[t.channel]
                 val prev = acc[t.channel]
-                if (prev == null || prevKey == null || prevKey.first != key.first ||
+                if (prev == null || prevKey == null || prevKey.first != key.first || (prev.second == null) != (max == null) ||
                     abs(prevKey.second - key.second) > 1e-15 || abs(prevKey.third - key.third) > 0.5 * t.dt
                 ) {
                     acc[t.channel] = min.copyOf() to max?.copyOf()
@@ -254,6 +272,16 @@ class FrameProcessor {
             for ((ch, t) in traces.entries.toList()) traces[ch] = DisplayTrace(ch, t.t0 * k, t.dt * k, t.min, t.max)
         }
 
+        // Within a period of the corner from either end a filter lacks half of what it averages.
+        val unsettled = HashMap<Int, Int>()
+        for ((ch, f) in o.channelFilters) {
+            val t = traces[ch] ?: continue
+            // Past 45 % of the sample rate there is nothing to filter: the trace stays as it is.
+            val y = org.openosc.core.dsp.Filters.zeroPhase(t.samples(), t.dt, f.hz, f.kind) ?: continue
+            traces[ch] = DisplayTrace(ch, t.t0, t.dt, y, null)
+            unsettled[ch] = (1 / (f.hz * t.dt)).toInt().takeIf { it < t.count / 4 } ?: 0
+        }
+
         val c1 = traces[1]
         val c2 = traces[2]
         if (o.math != null && o.math.isFilter && c1 != null) {
@@ -269,7 +297,11 @@ class FrameProcessor {
 
         val meas = HashMap<Int, MeasurementSet>()
         if (o.measure && native) {
-            for ((ch, t) in traces) Analysis.measure(t.samples(), t.dt)?.let { meas[ch] = it }
+            for ((ch, t) in traces) {
+                val v = t.samples()
+                val skip = unsettled[ch] ?: 0
+                Analysis.measure(if (skip > 0) v.copyOfRange(skip, v.size - skip) else v, t.dt)?.let { meas[ch] = it }
+            }
         }
 
         var spectrum: Spectrum? = null
@@ -283,10 +315,12 @@ class FrameProcessor {
 
         var decoded: List<DecodedItem> = emptyList()
         var baud: Double? = null
+        var decodeNote: String? = null
         if (o.decoder != null && native) {
             val r = Decoding.run(o.decoder, traces)
-            decoded = r.first
-            baud = r.second
+            decoded = r.items
+            baud = r.baud
+            decodeNote = r.note
         }
 
         val delay = if (native && c1 != null && c2 != null && c1.count == c2.count) Analysis.delay(c1.samples(), c2.samples(), c1.dt) else null
@@ -299,6 +333,6 @@ class FrameProcessor {
             val i = traces[cfg.currentChannel]
             if (v != null && i != null && v.count == i.count) Power.analyze(v.samples(), i.samples(), v.dt, cfg) else null
         }
-        return ProcessedFrame(frame, traces, meas, spectrum, o.fftChannel, harmonics, decoded, baud, delay, insight, power, etsCoverage)
+        return ProcessedFrame(frame, traces, meas, spectrum, o.fftChannel, harmonics, decoded, baud, delay, insight, power, etsCoverage, decodeNote)
     }
 }

@@ -71,6 +71,7 @@ class DemoInstrument(
     private var wavStop = 16384
     private var wavPoints = 0
     private var peakMode = false
+    private var meanMode = false
     private var seq = 0L
     private var ese = 0
     private val errors = ArrayDeque<String>()
@@ -97,7 +98,7 @@ class DemoInstrument(
     val signalFrequency1 = 1000.0
     val signalFrequency2 = 5000.0
 
-    // CH2's demo signal (DEMO:SIG2 PWM|UART|CAN|LIN): a bus for the protocol decoders.
+    // CH2's demo signal (DEMO:SIG2 PWM|UART|CAN|LIN or a Protocol's name): a bus for the protocol decoders.
     private var sig2 = "PWM"
     private var busBits: List<IntArray> = emptyList()
     private var busRate = 0.0
@@ -105,8 +106,16 @@ class DemoInstrument(
     private var busHigh = 3.3
     private var busLow = 0.0
 
+    // A message of one of the phone's other decoders: on CH2, or on both channels when it has two lines.
+    private var protocolSignal: ProtocolSignal? = null
+
     private fun setBus(kind: String) {
         sig2 = kind
+        protocolSignal = org.openosc.core.analysis.Protocol.entries.firstOrNull { it.name == kind }?.let { ProtocolSignal.of(it) }
+        if (protocolSignal != null) {
+            busBits = emptyList()
+            return
+        }
         fun uart(bytes: List<Int>) = bytes.flatMap { b -> listOf(0) + List(8) { (b shr it) and 1 } + listOf(1) }
         when (kind) {
             "UART" -> {
@@ -338,7 +347,13 @@ class DemoInstrument(
         return 1.0 * sin(w * t + phase) + 0.05 * sin(3 * w * t + 3 * phase)
     }
 
-    private fun signal(ch: Int, t: Double, phase: Double): Double = when (ch) {
+    private fun signal(ch: Int, t: Double, phase: Double): Double {
+        val p = protocolSignal
+        if (p != null && (ch == 2 || p.twoLines)) return (if (p.high(t, second = ch == 2 && p.twoLines)) 3.3 else 0.0) + 0.015 * random.nextGaussian()
+        return analogSignal(ch, t, phase)
+    }
+
+    private fun analogSignal(ch: Int, t: Double, phase: Double): Double = when (ch) {
         1 -> if (battery) {
             org.openosc.core.analysis.BatteryIr.demoCell(t + clock() / 1e9) + 0.02 * random.nextGaussian()
         } else if (coil != "OFF") {
@@ -645,20 +660,21 @@ class DemoInstrument(
         return "0,$type,$points,1,${num(xinc)},${num(xorig)},0,${num(yi)},${num(chOffset[ch - 1] / yi)},128"
     }
 
-    private fun frameBlock(rec: Array<FloatArray>, startIdx: Int, stopIdx: Int, points: Int): ByteArray {
+    private fun frameBlock(rec: Array<FloatArray>, startIdx: Int, stopIdx: Int, points: Int, withMean: Boolean = meanMode): ByteArray {
         val n = recordN
         val first = (startIdx - 1).coerceIn(0, n - 1)
         val last = (stopIdx - 1).coerceIn(first, n - 1)
         val count = last - first + 1
         val stride = if (points in 1 until count) ceil(count.toDouble() / points).toInt() else 1
-        val peak = peakMode && stride > 1
+        val mean = withMean && stride > 1
+        val peak = (peakMode || mean) && stride > 1
         val outN = if (stride > 1) ceil(count.toDouble() / stride).toInt() else count
         val dt = sampleInterval()
         val xorig = recordStart() + first * dt
         val enabled = (1..2).filter { chOn[it - 1] }
         val head = StringBuilder()
         head.append("$seq,${enabled.size}\n")
-        for (ch in enabled) head.append("CHAN$ch,${preamble(ch, if (peak) 1 else 0, outN, dt * stride, xorig)}\n")
+        for (ch in enabled) head.append("CHAN$ch,${preamble(ch, if (mean) 2 else if (peak) 1 else 0, outN, dt * stride, xorig)}\n")
         val bos = ByteArrayOutputStream(head.length + outN * 2 * enabled.size)
         bos.write(head.toString().toByteArray(Charsets.ISO_8859_1))
         for (ch in enabled) {
@@ -669,12 +685,19 @@ class DemoInstrument(
                 if (peak) {
                     var lo = Float.MAX_VALUE
                     var hi = -Float.MAX_VALUE
+                    var sum = 0
                     for (i in a..b) {
                         lo = min(lo, v[i])
                         hi = max(hi, v[i])
+                        if (mean) sum += code(ch, v[i]) - 128
                     }
                     bos.write(code(ch, lo))
                     bos.write(code(ch, hi))
+                    if (mean) {
+                        val m = sum * 256 / (b - a + 1)
+                        bos.write(m and 0xFF)
+                        bos.write(m shr 8 and 0xFF)
+                    }
                 } else {
                     bos.write(code(ch, v[a]))
                 }
@@ -904,7 +927,12 @@ class DemoInstrument(
             "WAV:STAR" -> if (query) reply(wavStart.toString()) else arg.toIntOrNull()?.let { wavStart = it }
             "WAV:STOP" -> if (query) reply(wavStop.toString()) else arg.toIntOrNull()?.let { wavStop = it }
             "WAV:POIN" -> if (query) reply(wavPoints.toString()) else arg.toIntOrNull()?.let { wavPoints = max(0, it) }
-            "WAV:POIN:MODE" -> if (query) reply(if (peakMode) "PEAK" else "STR") else peakMode = arg.uppercase().startsWith("PEAK")
+            "WAV:POIN:MODE" -> if (query) {
+                reply(if (meanMode) "MEAN" else if (peakMode) "PEAK" else "STR")
+            } else {
+                peakMode = arg.uppercase().startsWith("PEAK")
+                meanMode = arg.uppercase().startsWith("MEAN")
+            }
             "WAV:SNAP" -> Unit
             "WAV:SEQ" -> reply(seq.toString())
             "WAV:PRE" -> {
@@ -915,7 +943,7 @@ class DemoInstrument(
                 } else {
                     val count = wavStop - wavStart + 1
                     val stride = max(1, ceil(count.toDouble() / wavPoints).toInt())
-                    reply(preamble(wavSource, if (peakMode && stride > 1) 1 else 0, ceil(count.toDouble() / stride).toInt(), dt * stride, recordStart() + (wavStart - 1) * dt))
+                    reply(preamble(wavSource, if (stride == 1) 0 else if (meanMode) 2 else if (peakMode) 1 else 0, ceil(count.toDouble() / stride).toInt(), dt * stride, recordStart() + (wavStart - 1) * dt))
                 }
             }
             "WAV:FRAM" -> {
@@ -930,7 +958,7 @@ class DemoInstrument(
                 }
             }
             "WAV:ENV" -> replyBlock(envelopeBlock(held ?: currentRecord(), arg.toIntOrNull() ?: 1500))
-            "WAV:VIEW" -> replyBlock(frameBlock(held ?: currentRecord(), wavStart, wavStop, arg.toIntOrNull() ?: 320))
+            "WAV:VIEW" -> replyBlock(frameBlock(held ?: currentRecord(), wavStart, wavStop, arg.toIntOrNull() ?: 320, withMean = false))
             "WAV:MEAS" -> reply(measurements(held ?: currentRecord(), wavSource))
             // DMM (parallel mode or DMM profile)
             "DMM:FUNC", "FUNC" -> reply("\"$dmmFunction\"")

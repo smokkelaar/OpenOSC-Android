@@ -79,6 +79,21 @@ class FirmwareEmulatorTest : EmulatorHarness("OPENOSC_EMULATOR", "openosc.emulat
     }
 
     /** The meter stays in Single after one; RUN in the app goes back to the sweep before it. */
+    /** Firmware 0.24 sends the mean of every bucket next to its min and max. */
+    @Test
+    fun hdMeansLieWithinTheirBuckets() = runBlocking {
+        val engine = ScopeEngine(tracedSession(), scope)
+        engine.pointsCap = 256
+        engine.hd = true
+        engine.start()
+        val f = expect("a bucketed frame", 5000) { engine.frame.first { f -> f != null && f.kind == FrameKind.WAVE && f.traces.all { it.isPeak } } }!!
+        assertTrue(engine.hdAvailable.value)
+        for (t in f.traces) for (i in 0 until t.count) {
+            assertTrue(t.mean!![i] >= t.min[i] - 1e-4f && t.mean!![i] <= t.max!![i] + 1e-4f, "CH${t.channel} bucket $i: ${t.min[i]} ${t.mean!![i]} ${t.max!![i]}")
+        }
+        engine.stop()
+    }
+
     @Test
     fun runAfterSingleGoesBackToTheSweep() = runBlocking {
         val engine = ScopeEngine(tracedSession(), scope)
