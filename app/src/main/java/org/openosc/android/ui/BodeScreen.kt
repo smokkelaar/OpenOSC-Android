@@ -17,10 +17,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -47,20 +45,22 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.pow
 import org.openosc.android.AppViewModel
 import org.openosc.core.bode.BodeAnalysis
 import org.openosc.core.bode.BodePoint
 import org.openosc.core.bode.BodeSetupRow
 import org.openosc.core.bode.BodeSummary
 import org.openosc.core.scope.Units
-import kotlin.math.ceil
-import kotlin.math.floor
-import kotlin.math.log10
-import kotlin.math.pow
 
 private val PhaseColor = Color(0xFFBA68C8)
 
@@ -91,7 +91,7 @@ fun BodeScreen(vm: AppViewModel) {
     val points = data?.points.orEmpty()
     val summary = remember(points) { BodeAnalysis.analyze(points) }
 
-    Column(Modifier.fillMaxSize().background(Palette.background).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val header: @Composable () -> Unit = {
         ScreenHeader("Bode / frequency response", vm)
         if (supported) {
             ChoiceRow(null, listOf("METER", "PHONE"), if (useMeter) "METER" else "PHONE", { if (it == "METER") "Meter sweep" else "Phone sweep · impedance" }) { source = it }
@@ -102,10 +102,14 @@ fun BodeScreen(vm: AppViewModel) {
                 fontSize = 12.sp,
             )
         }
-        if (!useMeter) {
-            PhoneSweepPanel(vm)
-            return@Column
-        }
+    }
+    if (!useMeter) {
+        PhoneSweepPanel(vm, header)
+        return
+    }
+
+    val plotPane: @Composable () -> Unit = {
+        header()
         Text(
             "Generator into the circuit and CH1, circuit output to CH2. The meter sweeps and measures; the phone plots and analyses the result.",
             color = Palette.textDim,
@@ -128,7 +132,10 @@ fun BodeScreen(vm: AppViewModel) {
         }
         message?.let { Text(it, color = Palette.warn, fontSize = 12.sp) }
 
-        BodePlot(points, summary, Modifier.fillMaxWidth().height(300.dp))
+        BodePlot(points, summary, Modifier.fillMaxWidth().height(bodePlotHeight()))
+    }
+
+    val setupPane: @Composable () -> Unit = {
         summary?.let { SummaryCard(it) }
 
         if (control && setup.isNotEmpty()) {
@@ -150,6 +157,19 @@ fun BodeScreen(vm: AppViewModel) {
         }
         note?.let { Text(it, color = Palette.textDim, fontSize = 12.sp) }
     }
+    AdaptivePanes(listOf(plotPane, setupPane), bodeColumns(), BODE_WEIGHTS, modifier = Modifier.background(Palette.background))
+}
+
+/** A frequency plot wants width: the settings go beside it only on a window that is wider than high. */
+@Composable
+internal fun bodeColumns(): Int = LocalScreen.current.let { if (it.landscape) it.columns.coerceAtMost(2) else 1 }
+
+internal val BODE_WEIGHTS = listOf(1.7f, 1f)
+
+@Composable
+internal fun bodePlotHeight(): Dp {
+    val screen = LocalScreen.current
+    return if (screen.large || screen.short) (screen.height * 0.55f).coerceIn(200.dp, 640.dp) else 300.dp
 }
 
 @Composable
@@ -229,13 +249,18 @@ internal fun SummaryCard(s: BodeSummary) {
     }
 }
 
+/** The frequency plots' unit: their labels are 26 units, which is 10 dp on a phone and larger on a tablet. */
+@Composable
+internal fun plotUnit(): Float = LocalDensity.current.density / 2.6f * LocalScreen.current.plotText
+
 @Composable
 internal fun BodePlot(points: List<BodePoint>, summary: BodeSummary?, modifier: Modifier, emptyText: String = "No sweep data yet. Press Run, or start a sweep on the meter.") {
     var cursor by remember { mutableStateOf<Float?>(null) }
-    val textPaint = remember {
+    val u = plotUnit()
+    val textPaint = remember(u) {
         Paint().apply {
             isAntiAlias = true
-            textSize = 26f
+            textSize = 26 * u
             color = Palette.textDim.toArgb()
         }
     }
@@ -253,14 +278,14 @@ internal fun BodePlot(points: List<BodePoint>, summary: BodeSummary?, modifier: 
         val pTop = if (phases.isEmpty()) 90.0 else (ceil(phases.max() / 45) * 45).coerceAtLeast(0.0)
         val pBot = if (phases.isEmpty()) -180.0 else (floor(phases.min() / 45) * 45).let { if (it >= pTop) pTop - 90 else it }
         Canvas(
-            Modifier.fillMaxSize().pointerInput(points) {
-                detectTapGestures { o -> cursor = if (cursor != null && kotlin.math.abs(o.x - cursor!!) < 20) null else o.x }
+            Modifier.fillMaxSize().pointerInput(points, u) {
+                detectTapGestures { o -> cursor = if (cursor != null && kotlin.math.abs(o.x - cursor!!) < 20 * u) null else o.x }
             },
         ) {
-            val left = 56f
-            val right = size.width - 56f
-            val top = 8f
-            val bottom = size.height - 30f
+            val left = 56 * u
+            val right = size.width - 56 * u
+            val top = 8 * u
+            val bottom = size.height - 30 * u
             val lx0 = log10(fMin)
             val lx1 = log10(fMax).let { if (it <= lx0) lx0 + 1 else it }
             fun x(f: Double) = (left + (log10(f) - lx0) / (lx1 - lx0) * (right - left)).toFloat()
@@ -278,7 +303,7 @@ internal fun BodePlot(points: List<BodePoint>, summary: BodeSummary?, modifier: 
                     drawLine(if (m == 1.0) Palette.gridStrong else Palette.grid, Offset(xx, top), Offset(xx, bottom))
                     if (m == 1.0 || (lx1 - lx0) < 2.5) {
                         textPaint.textAlign = Paint.Align.CENTER
-                        nc.drawText(Units.format(f, "Hz", 2).replace(".0 ", " "), xx, size.height - 6f, textPaint)
+                        nc.drawText(Units.format(f, "Hz", 2).replace(".0 ", " "), xx, size.height - 6 * u, textPaint)
                     }
                 }
                 d++
@@ -290,7 +315,7 @@ internal fun BodePlot(points: List<BodePoint>, summary: BodeSummary?, modifier: 
                 drawLine(Palette.grid, Offset(left, yy), Offset(right, yy))
                 textPaint.textAlign = Paint.Align.RIGHT
                 textPaint.color = Palette.ch1.toArgb()
-                nc.drawText("${g.toInt()}", left - 6f, (yy + 9f).coerceIn(top + 18f, bottom - 2f), textPaint)
+                nc.drawText("${g.toInt()}", left - 6 * u, (yy + 9 * u).coerceIn(top + 18 * u, bottom - 2 * u), textPaint)
                 g -= if (gTop - gBot > 60) 20.0 else 10.0
             }
             var p = pTop
@@ -298,7 +323,7 @@ internal fun BodePlot(points: List<BodePoint>, summary: BodeSummary?, modifier: 
             while (phases.isNotEmpty() && p >= pBot - 1e-9) {
                 textPaint.textAlign = Paint.Align.LEFT
                 textPaint.color = PhaseColor.toArgb()
-                nc.drawText("${p.toInt()}°", right + 6f, (yp(p) + 9f).coerceIn(top + 18f, bottom - 2f), textPaint)
+                nc.drawText("${p.toInt()}°", right + 6 * u, (yp(p) + 9 * u).coerceIn(top + 18 * u, bottom - 2 * u), textPaint)
                 p -= if (pTop - pBot > 180) 90.0 else 45.0
             }
             textPaint.color = Palette.textDim.toArgb()
@@ -306,10 +331,10 @@ internal fun BodePlot(points: List<BodePoint>, summary: BodeSummary?, modifier: 
             // −3 dB reference and corners.
             if (summary != null) {
                 val y3 = yg(summary.peakDb - 3)
-                drawLine(Palette.textDim, Offset(left, y3), Offset(right, y3), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f)))
+                drawLine(Palette.textDim, Offset(left, y3), Offset(right, y3), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8 * u, 8 * u)))
                 for (fc in listOfNotNull(summary.lowCornerHz, summary.highCornerHz)) {
                     val xx = x(fc)
-                    drawLine(Palette.trigger, Offset(xx, top), Offset(xx, bottom), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
+                    drawLine(Palette.trigger, Offset(xx, top), Offset(xx, bottom), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6 * u, 6 * u)))
                 }
             }
 
@@ -341,7 +366,7 @@ internal fun BodePlot(points: List<BodePoint>, summary: BodeSummary?, modifier: 
                     (near.gainDb?.let { "%.2f dB".format(it) } ?: "--") + "  " + (near.phaseDeg?.let { "%.1f°".format(it) } ?: "--")
                 textPaint.textAlign = if (xx > size.width / 2) Paint.Align.RIGHT else Paint.Align.LEFT
                 textPaint.color = Palette.text.toArgb()
-                nc.drawText(label, if (xx > size.width / 2) xx - 8f else xx + 8f, top + 24f, textPaint)
+                nc.drawText(label, if (xx > size.width / 2) xx - 8 * u else xx + 8 * u, top + 24 * u, textPaint)
                 textPaint.color = Palette.textDim.toArgb()
             }
         }

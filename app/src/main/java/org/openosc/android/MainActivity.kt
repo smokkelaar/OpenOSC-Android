@@ -7,6 +7,9 @@ import android.hardware.usb.UsbManager
 import android.os.Bundle
 import android.util.Rational
 import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.KeyboardShortcutInfo
+import android.view.Menu
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -66,6 +69,25 @@ class MainActivity : ComponentActivity() {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    /** Reached only by keys that no text field or focused button used. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val plain = !event.isAltPressed && !event.isMetaPressed
+        // Holding a key repeats the time base and V/div steps, not run/stop or single.
+        val repeats = keyCode in setOf(
+            KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_ADD,
+            KeyEvent.KEYCODE_NUMPAD_SUBTRACT, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN,
+        )
+        if (plain && (event.repeatCount == 0 || repeats) && vm.onKeyboard(keyCode, event.isCtrlPressed)) return true
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
+        for ((group, keys) in KEYBOARD_SHORTCUTS) {
+            data += KeyboardShortcutGroup(group, keys.map { KeyboardShortcutInfo(it.label, it.key, if (it.ctrl) KeyEvent.META_CTRL_ON else 0) })
+        }
     }
 
     override fun onUserLeaveHint() {
