@@ -81,7 +81,6 @@ class MeterQuirksTest {
     @Test
     fun autoSetupEndsAndFramesGoOn() = withEngine { e ->
         e.autoSetup()
-        withTimeout(5000) { e.autoSetupRunning.first { it } }
         withTimeout(5000) { e.autoSetupRunning.first { !it } }
         val seq = e.frame.value!!.seq
         withTimeout(5000) { e.frame.first { it!!.seq > seq } }

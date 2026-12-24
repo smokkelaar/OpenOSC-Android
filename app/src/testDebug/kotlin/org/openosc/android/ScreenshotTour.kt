@@ -370,6 +370,33 @@ class ScreenshotTour {
         compose.onNodeWithText("Battery capacity test").performScrollTo()
         settle(500)
         shot("12-meter-battery")
+        vm.assistant.update { it.copy(sort = null) }
+
+        // A pressure transmitter on the current range: 15.23 mA is 11.2 bar.
+        val meter = vm.meter.value!!
+        meter.select(org.openosc.core.dmm.MeterFunction.ADC)
+        waitFor(8000, "the current range") { vm.assistant.view.value.reading?.function == org.openosc.core.dmm.MeterFunction.ADC }
+        compose.onNodeWithText("Current loop").performScrollTo().performClick()
+        compose.onNodeWithText("0–16 bar").performScrollTo().performClick()
+        waitFor(8000, "the pressure") { vm.assistant.view.value.unit == "bar" }
+        settle(1500)
+        org.junit.Assert.assertEquals(11.23, vm.assistant.view.value.value!!, 0.1)
+        compose.onNodeWithText("Current loop").performScrollTo()
+        shot("13-meter-loop")
+        // An NTC on Ω, in °F.
+        meter.select(org.openosc.core.dmm.MeterFunction.OHM)
+        waitFor(8000, "the resistance range") { vm.assistant.view.value.reading?.function == org.openosc.core.dmm.MeterFunction.OHM }
+        compose.onNodeWithText("NTC").performScrollTo().performClick()
+        vm.setFahrenheit(true)
+        waitFor(8000, "the temperature") { vm.assistant.view.value.unit == "°F" }
+        vm.assistant.startEvents(50.0, above = true)
+        settle(1500)
+        compose.onNodeWithText("Count and time events").performScrollTo()
+        settle(500)
+        shot("14-meter-ntc-events")
+        vm.assistant.clearEvents()
+        vm.setFahrenheit(false)
+        vm.setConversion(org.openosc.core.dmm.Conversion())
     }
 
     @Test

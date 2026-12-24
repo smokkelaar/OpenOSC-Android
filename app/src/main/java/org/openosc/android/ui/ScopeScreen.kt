@@ -50,7 +50,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.openosc.android.AppViewModel
@@ -97,7 +96,7 @@ fun ScopeScreen(vm: AppViewModel) {
     val searchMarks by vm.searchMarks.collectAsState()
     val reference by vm.reference.collectAsState()
     val meter by vm.meter.collectAsState()
-    val meterReading by (meter?.reading ?: MutableStateFlow(null)).collectAsState()
+    val meterView by vm.assistant.view.collectAsState()
     var panel by remember { mutableStateOf<ScopePanel?>(null) }
     var logAxis by remember { mutableStateOf(true) }
     // The waterfall keeps the spectra of live frames (not of history or a frozen frame).
@@ -285,9 +284,9 @@ fun ScopeScreen(vm: AppViewModel) {
                     )
                 }
                 }
-                if (view.meterOverlay) meterReading?.let { r ->
+                if (view.meterOverlay && meter != null && meterView.reading != null) {
                     Text(
-                        "DMM ${Units.format(r.value, r.function?.unit ?: "", 5)}" + if (r.overload) " OL" else "",
+                        "DMM ${meterView.text(5)}" + (meterView.tag?.let { " $it" } ?: ""),
                         color = Palette.ok,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 16.sp,

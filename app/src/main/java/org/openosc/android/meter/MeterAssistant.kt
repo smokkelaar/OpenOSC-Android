@@ -13,9 +13,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import org.openosc.core.dmm.Conversion
 import org.openosc.core.dmm.DischargeState
 import org.openosc.core.dmm.DischargeTest
+import org.openosc.core.dmm.EventState
+import org.openosc.core.dmm.EventTimer
 import org.openosc.core.dmm.LoggedReading
+import org.openosc.core.dmm.LongTrend
 import org.openosc.core.dmm.MeterControl
 import org.openosc.core.dmm.MeterFunction
 import org.openosc.core.dmm.MeterReading
@@ -25,6 +29,9 @@ import org.openosc.core.dmm.Speech
 import org.openosc.core.dmm.StableDetector
 import org.openosc.core.dmm.StatsSnapshot
 import org.openosc.core.dmm.ToleranceCheck
+import org.openosc.core.dmm.TrendColumn
+import org.openosc.core.dmm.celsiusToFahrenheit
+import org.openosc.core.scope.Units
 import java.util.Locale
 import kotlin.math.abs
 
@@ -39,20 +46,44 @@ data class AssistantOptions(
     val logging: Boolean = false,
     /** Parts sorting: each settled reading is judged against this, or null when off. */
     val sort: ToleranceCheck? = null,
+    /** Diode test: a tone on a short, a pip on a good junction. */
+    val diodeSound: Boolean = true,
+    /** The reading in another unit (an RTD in °C, a current loop in bar, a level in dBu). */
+    val conversion: Conversion = Conversion(),
+    val fahrenheit: Boolean = false,
+    /** Sound the alarm each time an event begins. */
+    val eventAlarm: Boolean = true,
 )
 
 /** Tally of the parts sorted so far, and the last verdict. */
-data class SortTally(val pass: Int = 0, val low: Int = 0, val high: Int = 0, val last: SortResult? = null, val lastValue: Double? = null, val lastDeviation: Double? = null)
+data class SortTally(val pass: Int = 0, val low: Int = 0, val high: Int = 0, val last: SortResult? = null, val lastValue: Double? = null, val lastDeviation: Double? = null, val values: List<Double> = emptyList())
 
 /** What the meter screen shows: the live reading after REL and HOLD, plus statistics. */
 data class MeterView(
+    /** The meter's own reading. */
     val reading: MeterReading? = null,
+    /** The reading after the conversion, before REL and HOLD; null on overload. */
+    val value: Double? = null,
+    val unit: String = "",
+    /** What the conversion has to say: LOOP OPEN, FAULT LOW, OUT OF RANGE. */
+    val tag: String? = null,
+    /** The conversion at work, or null when the reading is as measured. */
+    val conversion: String? = null,
     val display: Double? = null,
     val relative: Double? = null,
     val hold: Boolean = false,
     val stats: StatsSnapshot? = null,
     val trend: List<Pair<Long, Double>> = emptyList(),
-)
+    /** The trend since the statistics were reset, however long that is. */
+    val history: List<TrendColumn> = emptyList(),
+) {
+    /** The big digits as text. */
+    fun text(digits: Int = 5): String = when {
+        reading == null -> "--"
+        reading.overload && !hold -> "OL"
+        else -> Units.reading(display, unit, digits)
+    }
+}
 
 /**
  * The phone's additions to the multimeter: spoken readings for hands-free probing,
@@ -74,9 +105,17 @@ class MeterAssistant(private val context: Context, private val scope: CoroutineS
     /** The running (or finished) battery test, or null. */
     val dischargeState: StateFlow<DischargeState?> = _discharge
 
+    private var eventTimer: EventTimer? = null
+    private val _events = MutableStateFlow<EventState?>(null)
+    /** The running (or stopped) event counter, or null. */
+    val events: StateFlow<EventState?> = _events
+
     private val stats = RunningStats()
+    private val longTrend = LongTrend()
+    private val diodeStable = StableDetector(window = 3, relTol = 0.01)
     private val stable = StableDetector()
     private var lastFunction: MeterFunction? = null
+    private var lastConversion: Pair<Conversion, Boolean>? = null
     private var lastSpokenAt = 0L
     private var lastSpokenValue: Double? = null
     private var lastAlertAt = 0L
@@ -101,12 +140,13 @@ class MeterAssistant(private val context: Context, private val scope: CoroutineS
 
     fun toggleRelative() {
         val v = _view.value
-        _view.value = if (v.relative != null) v.copy(relative = null) else v.copy(relative = v.reading?.value)
+        _view.value = if (v.relative != null) v.copy(relative = null) else v.copy(relative = v.value)
     }
 
     fun resetStats() {
         stats.reset()
-        _view.value = _view.value.copy(stats = null, trend = emptyList())
+        longTrend.reset()
+        _view.value = _view.value.copy(stats = null, trend = emptyList(), history = emptyList())
     }
 
     fun clearLog() {
@@ -122,10 +162,10 @@ class MeterAssistant(private val context: Context, private val scope: CoroutineS
     fun captureNow() {
         val r = _view.value.reading ?: return
         val v = if (r.overload) null else _view.value.display
-        _captures.value = _captures.value + LoggedReading(r.atMs, r.function, v, "manual ${_captures.value.size + 1}")
+        _captures.value = _captures.value + LoggedReading(r.atMs, r.function, v, "manual ${_captures.value.size + 1}", loggedUnit(r))
         beep(ToneGenerator.TONE_PROP_ACK, 120)
         buzz(40)
-        if (options.value.speak != SpeakMode.OFF || options.value.autoCapture) speak(Speech.say(r.function, v, r.overload), flush = true)
+        if (options.value.speak != SpeakMode.OFF || options.value.autoCapture) speak(spoken(r, v), flush = true)
     }
 
     fun resetTally() {
@@ -148,6 +188,23 @@ class MeterAssistant(private val context: Context, private val scope: CoroutineS
         _discharge.value = null
     }
 
+    /** Counts and times how often the reading is above (or below) [limit]; see [EventTimer]. */
+    fun startEvents(limit: Double, above: Boolean) {
+        eventTimer = EventTimer(limit, above)
+        _events.value = EventState()
+    }
+
+    fun stopEvents() {
+        eventTimer = null
+    }
+
+    fun clearEvents() {
+        eventTimer = null
+        _events.value = null
+    }
+
+    val eventsRunning: Boolean get() = eventTimer != null
+
     val dischargeRunning: Boolean get() = discharge != null && _discharge.value?.done != true
 
     fun update(change: (AssistantOptions) -> AssistantOptions) {
@@ -159,27 +216,79 @@ class MeterAssistant(private val context: Context, private val scope: CoroutineS
         if (o.logging && !old.logging) _log.value = emptyList()
     }
 
-    private fun onReading(r: MeterReading) {
-        if (r.function != lastFunction) {
-            lastFunction = r.function
-            stats.reset()
-            stable.reset()
-            _view.value = _view.value.copy(relative = null, stats = null, trend = emptyList())
+    /** The unit for the log when it is not the function's own. */
+    private fun loggedUnit(r: MeterReading): String? = _view.value.unit.takeIf { it != r.function?.unit }
+
+    private fun spoken(r: MeterReading, value: Double?): String {
+        val v = _view.value
+        return when {
+            r.overload -> "overload"
+            value == null -> v.tag?.lowercase() ?: "no reading"
+            v.unit != r.function?.unit -> Speech.number(value, v.unit)
+            else -> Speech.say(r.function, value, false)
         }
+    }
+
+    private fun onReading(r: MeterReading) {
         val o = options.value
-        val v = r.value
-        if (v != null) stats.add(v)
+        val conversionKey = o.conversion to o.fahrenheit
+        if (r.function != lastFunction || conversionKey != lastConversion) {
+            lastFunction = r.function
+            lastConversion = conversionKey
+            stats.reset()
+            longTrend.reset()
+            stable.reset()
+            diodeStable.reset()
+            _view.value = _view.value.copy(relative = null, stats = null, trend = emptyList(), history = emptyList())
+        }
+        val raw = r.value
+        var v = raw
+        var unit = r.function?.unit ?: ""
+        var tag: String? = null
+        var conversion: String? = null
+        val fn = r.function
+        if (fn != null && o.conversion.appliesTo(fn)) {
+            // The unit shows while the input is open too.
+            val c = o.conversion.convert(fn, raw ?: 0.0)
+            unit = c.unit
+            conversion = o.conversion.summary
+            if (raw != null) {
+                v = c.value
+                tag = c.tag
+            }
+        }
+        if (o.fahrenheit && unit == "°C") {
+            unit = "°F"
+            v = v?.let { celsiusToFahrenheit(it) }
+        }
+        if (v != null) {
+            stats.add(v, r.atMs)
+            longTrend.add(r.atMs, v)
+        }
         val cur = _view.value
         val rel = cur.relative
         val shown = if (cur.hold) cur.display else v?.let { if (rel != null) it - rel else it }
         val trend = if (v != null) (cur.trend + (r.atMs to v)).takeLast(600) else cur.trend
-        _view.value = cur.copy(reading = r, display = shown, stats = if (stats.count > 0) stats.snapshot() else null, trend = trend)
+        _view.value = cur.copy(
+            reading = r, value = v, unit = unit, tag = tag, conversion = conversion, display = shown,
+            stats = if (stats.count > 0) stats.snapshot() else null, trend = trend, history = longTrend.snapshot(),
+        )
 
-        if (o.logging) _log.value = (_log.value + LoggedReading(r.atMs, r.function, v)).takeLast(100_000)
+        if (o.logging) _log.value = (_log.value + LoggedReading(r.atMs, r.function, v, tag ?: "", loggedUnit(r))).takeLast(100_000)
+
+        eventTimer?.let { t ->
+            // A conversion without a value (an open loop) is no reading, so no event either.
+            if (r.overload || v != null) {
+                val before = _events.value?.count ?: 0
+                val st = t.add(r.atMs, if (r.overload) null else v)
+                _events.value = st
+                if (st.count > before && o.eventAlarm) alert()
+            }
+        }
 
         discharge?.let { d ->
             val before = _discharge.value?.done == true
-            val st = d.add(r.atMs, r.function, if (r.overload) null else v)
+            val st = d.add(r.atMs, r.function, if (r.overload) null else raw)
             _discharge.value = st
             if (st.done && !before) {
                 alert()
@@ -197,8 +306,8 @@ class MeterAssistant(private val context: Context, private val scope: CoroutineS
                     SortResult.PASS -> t.copy(pass = t.pass + 1)
                     SortResult.LOW -> t.copy(low = t.low + 1)
                     SortResult.HIGH -> t.copy(high = t.high + 1)
-                }.copy(last = verdict, lastValue = s, lastDeviation = sort.deviationPct(s))
-                _captures.value = _captures.value + LoggedReading(r.atMs, r.function, s, verdict.label)
+                }.copy(last = verdict, lastValue = s, lastDeviation = sort.deviationPct(s), values = (t.values + s).takeLast(2000))
+                _captures.value = _captures.value + LoggedReading(r.atMs, r.function, s, verdict.label, loggedUnit(r))
                 if (verdict == SortResult.PASS) {
                     beep(ToneGenerator.TONE_PROP_ACK, 120)
                     buzz(40)
@@ -210,10 +319,10 @@ class MeterAssistant(private val context: Context, private val scope: CoroutineS
             }
         } else if (o.autoCapture) {
             stable.offer(if (r.overload) null else v)?.let { s ->
-                _captures.value = _captures.value + LoggedReading(r.atMs, r.function, s, "capture ${_captures.value.size + 1}")
+                _captures.value = _captures.value + LoggedReading(r.atMs, r.function, s, "capture ${_captures.value.size + 1}", loggedUnit(r))
                 beep(ToneGenerator.TONE_PROP_ACK, 120)
                 buzz(40)
-                speak(Speech.say(r.function, s, false), flush = true)
+                speak(spoken(r, s), flush = true)
             }
         }
 
@@ -231,11 +340,26 @@ class MeterAssistant(private val context: Context, private val scope: CoroutineS
             if (due) {
                 lastSpokenAt = now
                 lastSpokenValue = v
-                speak(Speech.say(r.function, shown, r.overload), flush = false)
+                speak(spoken(r, shown), flush = false)
             }
         }
 
-        if (o.continuityAlert && r.function == MeterFunction.CONT && v != null && v <= o.continuityOhms) {
+        if (o.diodeSound && fn == MeterFunction.DIODE) {
+            // A short sounds on and on; a junction (or an LED) gives one pip when it settles.
+            if (raw != null && raw < DIODE_SHORT_VOLTS) {
+                diodeStable.reset()
+                val now = System.currentTimeMillis()
+                if (now - lastAlertAt > 300) {
+                    lastAlertAt = now
+                    beep(ToneGenerator.TONE_CDMA_PIP, 280)
+                }
+            } else if (diodeStable.offer(if (r.overload) null else raw) != null) {
+                beep(ToneGenerator.TONE_PROP_ACK, 120)
+                buzz(40)
+            }
+        }
+
+        if (o.continuityAlert && r.function == MeterFunction.CONT && raw != null && raw <= o.continuityOhms) {
             val now = System.currentTimeMillis()
             if (now - lastAlertAt > 300) {
                 lastAlertAt = now
@@ -312,5 +436,9 @@ class MeterAssistant(private val context: Context, private val scope: CoroutineS
         tts = null
         tone?.release()
         tone = null
+    }
+
+    private companion object {
+        const val DIODE_SHORT_VOLTS = 0.05
     }
 }

@@ -245,8 +245,12 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
      * and the link is held until the meter is done.
      */
     fun autoSetup() {
+        _autoSetupRunning.value = true
         commandsPending.incrementAndGet()
-        if (!controls.trySend(Control.Operation("AUT")).isSuccess) commandsPending.decrementAndGet()
+        if (!controls.trySend(Control.Operation("AUT")).isSuccess) {
+            commandsPending.decrementAndGet()
+            _autoSetupRunning.value = false
+        }
     }
 
     /** Forces a trigger while armed; a stopped (held) record has nothing to force, as on the meter. */
@@ -423,7 +427,6 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
                         }
                     }
                     is Control.Operation -> {
-                        _autoSetupRunning.value = true
                         try {
                             // WAV:SNAP lets go of the record the last frame was read from.
                             session.operation(c.text, AUTO_SETUP_TIMEOUT_MS, before = listOf("WAV:SNAP"))
