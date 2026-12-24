@@ -76,6 +76,9 @@ enum class SortResult(val label: String) { PASS("PASS"), LOW("LOW"), HIGH("HIGH"
 
 /** Sorting parts against a nominal value: in tolerance, low or high, with the deviation. */
 data class ToleranceCheck(val nominal: Double, val tolerancePct: Double) {
+    val low: Double get() = nominal - abs(nominal) * tolerancePct / 100
+    val high: Double get() = nominal + abs(nominal) * tolerancePct / 100
+
     fun deviationPct(value: Double): Double = (value / nominal - 1) * 100
 
     fun judge(value: Double): SortResult {

@@ -101,7 +101,7 @@ fun SortSection(vm: AppViewModel, unit: String) {
         Modifier.fillMaxWidth().background(Palette.surface, RoundedCornerShape(14.dp)).padding(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("${Units.format(sort.nominal, unit, 4)} ± ${sort.tolerancePct.toInt()} %", color = Palette.textDim, fontSize = 13.sp)
+        Text("${Units.reading(sort.nominal, unit, 4)} ± ${sort.tolerancePct.toInt()} %", color = Palette.textDim, fontSize = 13.sp)
         Text(
             last?.label ?: "Touch a part",
             color = when (last) {
@@ -113,9 +113,21 @@ fun SortSection(vm: AppViewModel, unit: String) {
             fontSize = if (last == null) 22.sp else 44.sp,
         )
         tally.lastValue?.let { v ->
-            Text("${Units.format(v, unit, 5)}   ${"%+.2f".format(tally.lastDeviation ?: 0.0)} %", color = Palette.text, fontFamily = FontFamily.Monospace, fontSize = 15.sp)
+            Text("${Units.reading(v, unit, 5)}   ${"%+.2f".format(tally.lastDeviation ?: 0.0)} %", color = Palette.text, fontFamily = FontFamily.Monospace, fontSize = 15.sp)
         }
         Text("Good ${tally.pass}   Low ${tally.low}   High ${tally.high}", color = Palette.textDim, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+    }
+    if (tally.values.size >= 5) {
+        TrendHistogram(tally.values, unit, Modifier.fillMaxWidth().height(110.dp))
+        val fit = androidx.compose.runtime.remember(tally.values, sort) { org.openosc.core.dmm.Capability.of(tally.values, sort.low, sort.high) }
+        fit?.let {
+            Text(
+                "Mean ${Units.reading(it.mean, unit, 5)}   σ ${Units.reading(it.stdDev, unit, 3)}   Cp ${"%.2f".format(it.cp)}   Cpk ${"%.2f".format(it.cpk)}   ${it.verdict}",
+                color = if (it.cpk >= 1.33) Palette.ok else if (it.cpk >= 1.0) Palette.warn else Palette.bad,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 13.sp,
+            )
+        }
     }
     FlowRow {
         ActionButton("Stop sorting", Palette.bad) { vm.assistant.update { it.copy(sort = null) } }

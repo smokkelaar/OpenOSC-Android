@@ -787,11 +787,11 @@ class DemoInstrument(
             "SYST:REM" -> reply("0")
             "RUN" -> {
                 running = true
-                singleArmed = false
-                if (sweep == "SING") sweep = "AUTO"
+                singleArmed = sweep == "SING" // As on the meter: RUN arms another single capture.
             }
             "STOP" -> running = false
             "SING" -> {
+                sweep = "SING" // The meter stays in Single until another sweep is chosen.
                 running = true
                 singleArmed = true
             }

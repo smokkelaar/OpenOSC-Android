@@ -1,5 +1,6 @@
 package org.openosc.core.dmm
 
+import org.openosc.core.scope.Units
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -8,7 +9,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sqrt
 
-/** Min, max, mean and standard deviation of a reading series (Welford). */
+/** Min, max (and when they were), mean and standard deviation of a reading series (Welford). */
 class RunningStats {
     var count = 0
         private set
@@ -19,17 +20,24 @@ class RunningStats {
     var mean = 0.0
         private set
     private var m2 = 0.0
+    private var minAt = 0L
+    private var maxAt = 0L
+    private var firstAt = 0L
+    private var lastAt = 0L
 
     val stdDev: Double get() = if (count > 1) sqrt(m2 / (count - 1)) else 0.0
 
-    fun add(v: Double) {
+    fun add(v: Double, atMs: Long = 0L) {
         count++
-        if (count == 1) {
+        if (count == 1) firstAt = atMs
+        lastAt = atMs
+        if (count == 1 || v < min) {
             min = v
+            minAt = atMs
+        }
+        if (count == 1 || v > max) {
             max = v
-        } else {
-            if (v < min) min = v
-            if (v > max) max = v
+            maxAt = atMs
         }
         val d = v - mean
         mean += d / count
@@ -44,10 +52,22 @@ class RunningStats {
         m2 = 0.0
     }
 
-    fun snapshot() = StatsSnapshot(count, min, max, mean, stdDev)
+    fun snapshot() = StatsSnapshot(count, min, max, mean, stdDev, minAt, maxAt, firstAt, lastAt)
 }
 
-data class StatsSnapshot(val count: Int, val min: Double, val max: Double, val mean: Double, val stdDev: Double)
+data class StatsSnapshot(
+    val count: Int,
+    val min: Double,
+    val max: Double,
+    val mean: Double,
+    val stdDev: Double,
+    val minAtMs: Long = 0,
+    val maxAtMs: Long = 0,
+    val firstAtMs: Long = 0,
+    val lastAtMs: Long = 0,
+) {
+    val elapsedMs: Long get() = lastAtMs - firstAtMs
+}
 
 /**
  * Captures a reading once it has settled, like a meter's AutoHold: probe a test point, the
@@ -106,7 +126,10 @@ class StableDetector(
     private fun tol(ref: Double) = max(abs(ref) * relTol, absFloor)
 }
 
-data class LoggedReading(val atMs: Long, val function: MeterFunction?, val value: Double?, val note: String = "")
+/** A kept reading; [unit] is set when it was converted (°C from an RTD, dBu), otherwise it is the function's. */
+data class LoggedReading(val atMs: Long, val function: MeterFunction?, val value: Double?, val note: String = "", val unit: String? = null) {
+    val unitText: String get() = unit ?: function?.unit ?: ""
+}
 
 object MeterCsv {
     private val iso = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.ROOT)
@@ -120,7 +143,7 @@ object MeterCsv {
             append(String.format(Locale.ROOT, "%.3f", (r.atMs - t0) / 1000.0)).append(',')
             append(r.function?.label ?: "").append(',')
             append(r.value?.let { String.format(Locale.ROOT, "%.6g", it) } ?: "OL").append(',')
-            append(r.function?.unit ?: "").append(',')
+            append(r.unitText.replace(',', ';')).append(',')
             append(r.note.replace(',', ';')).append('\n')
         }
     }
@@ -152,8 +175,9 @@ object Speech {
             "Hz" -> "hertz"
             "s" -> "seconds"
             "%" -> return String.format(Locale.ROOT, "%.1f percent", value)
-            "°C" -> return String.format(Locale.ROOT, "%.1f degrees", value)
-            else -> unit
+            "°C", "°F" -> return String.format(Locale.ROOT, "%.1f degrees", value)
+            "W" -> "watts"
+            else -> if (Units.isScaled(unit)) unit else return "${Units.plain(value, "", 4)} $unit".replace("  ", " ")
         }
         return spoken(value, word)
     }

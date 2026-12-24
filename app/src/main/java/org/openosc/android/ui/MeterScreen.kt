@@ -25,6 +25,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,7 +66,7 @@ fun MeterScreen(vm: AppViewModel) {
 
     val r: MeterReading? = mv.reading
     val fn = r?.function
-    val unit = fn?.unit ?: ""
+    val unit = mv.unit
 
     Column(Modifier.fillMaxSize().background(Palette.background).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ScreenHeader("Multimeter", vm)
@@ -103,22 +104,26 @@ fun MeterScreen(vm: AppViewModel) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(fn?.label ?: "—", color = Palette.textDim, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                if (mv.relative != null) Tag("REL ${Units.format(mv.relative, unit, 4)}", Palette.accent)
+                mv.conversion?.let { Tag(it, Palette.ok, Modifier.padding(end = 6.dp)) }
+                if (mv.relative != null) Tag("REL ${Units.reading(mv.relative, unit, 4)}", Palette.accent)
                 if (mv.hold) Tag("HOLD", Palette.warn, Modifier.padding(start = 6.dp))
                 if (opts.logging) Tag("LOG ${log.size}", Palette.bad, Modifier.padding(start = 6.dp))
             }
             Text(
-                when {
-                    r == null -> "--"
-                    r.overload && !mv.hold -> "OL"
-                    else -> Units.format(mv.display, unit, 5)
-                },
+                mv.text(5),
                 color = if (mv.hold) Palette.warn else Palette.ok,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
                 fontSize = 52.sp,
                 modifier = Modifier.padding(vertical = 6.dp),
             )
+            // Converted: what the meter itself measures stays in view.
+            if (mv.conversion != null && r != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (r.overload) "OL" else Units.format(r.value, fn?.unit ?: "", 5), color = Palette.textDim, fontFamily = FontFamily.Monospace, fontSize = 15.sp)
+                    mv.tag?.let { Tag(it, if (it.startsWith("FAULT") || it == "LOOP OPEN") Palette.bad else Palette.warn) }
+                }
+            }
             val cv = r?.value
             if (fn == MeterFunction.CONT && cv != null) {
                 val closed = cv <= opts.continuityOhms
@@ -127,19 +132,27 @@ fun MeterScreen(vm: AppViewModel) {
             error?.let { Text(it, color = Palette.bad, fontSize = 12.sp) }
         }
         val ohms = r?.value
-        if (fn == MeterFunction.OHM && ohms != null && r?.overload != true && ohms > 0) ResistorCard(ohms)
+        if (fn == MeterFunction.OHM && ohms != null && r?.overload != true && ohms > 0 && mv.conversion == null) ResistorCard(ohms)
 
         // Statistics and trend.
         mv.stats?.let { s ->
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatText("Min", Units.format(s.min, unit, 5))
-                StatText("Max", Units.format(s.max, unit, 5))
-                StatText("Mean", Units.format(s.mean, unit, 5))
-                StatText("σ", Units.format(s.stdDev, unit, 3))
-                StatText("n", s.count.toString())
+                StatText("Min", Units.reading(s.min, unit, 5), clock(s.minAtMs))
+                StatText("Max", Units.reading(s.max, unit, 5), clock(s.maxAtMs))
+                StatText("Mean", Units.reading(s.mean, unit, 5))
+                StatText("σ", Units.reading(s.stdDev, unit, 3))
+                StatText("n", s.count.toString(), duration(s.elapsedMs))
             }
         }
-        if (mv.trend.size >= 2) TrendChart(mv.trend, unit, Modifier.fillMaxWidth().height(120.dp))
+        if (mv.trend.size >= 2) {
+            var whole by rememberSaveable { mutableStateOf(false) }
+            if (whole) LongTrendChart(mv.history, unit, Modifier.fillMaxWidth().height(140.dp))
+            else TrendChart(mv.trend, unit, Modifier.fillMaxWidth().height(120.dp))
+            FlowRow {
+                Choice("Latest", !whole) { whole = false }
+                Choice("Since reset", whole) { whole = true }
+            }
+        }
 
         FlowRow {
             ActionButton("AUTO") { m.autoRange() }
@@ -154,6 +167,8 @@ fun MeterScreen(vm: AppViewModel) {
             for (f in MeterFunction.entries) Choice(f.label, f == fn, Palette.ok) { m.select(f) }
         }
 
+        ConversionSection(vm, fn, mv)
+
         if (fn == MeterFunction.TEMP) {
             val tc by m.thermocouple.collectAsState()
             LaunchedEffect(m) { m.readThermocouple() }
@@ -164,6 +179,7 @@ fun MeterScreen(vm: AppViewModel) {
         ChoiceRow("Speak the reading", SpeakMode.entries, opts.speak, { it.label }) { s -> vm.assistant.update { it.copy(speak = s) } }
         SwitchRow("Auto-capture settled readings (beep, vibrate and speak each test point)", opts.autoCapture) { v -> vm.assistant.update { it.copy(autoCapture = v) } }
         SwitchRow("Continuity alert on the phone (≤ ${opts.continuityOhms.toInt()} Ω)", opts.continuityAlert) { v -> vm.assistant.update { it.copy(continuityAlert = v) } }
+        SwitchRow("Diode test sound: a tone on a short, a pip on a good junction", opts.diodeSound) { v -> vm.assistant.update { it.copy(diodeSound = v) } }
         SwitchRow("Vibrate", opts.vibrate) { v -> vm.assistant.update { it.copy(vibrate = v) } }
         val volumeKeys by vm.volumeKeys.collectAsState()
         SwitchRow("Volume keys or a Bluetooth shutter remote: up = HOLD, down = capture the reading", volumeKeys) { vm.setVolumeKeys(it) }
@@ -173,7 +189,7 @@ fun MeterScreen(vm: AppViewModel) {
             SectionTitle("Captured test points (${captures.size})")
             captures.takeLast(30).forEachIndexed { i, c ->
                 Text(
-                    "${i + 1}.  ${Units.format(c.value, c.function?.unit ?: "", 5)}   ${c.function?.label ?: ""}" +
+                    "${i + 1}.  ${Units.reading(c.value, c.unitText, 5)}   ${c.function?.label ?: ""}" +
                         (c.note.takeIf { it in setOf("PASS", "LOW", "HIGH") }?.let { "   $it" } ?: ""),
                     color = when (c.note) {
                         "PASS" -> Palette.ok
@@ -195,6 +211,8 @@ fun MeterScreen(vm: AppViewModel) {
 
         SortSection(vm, unit)
 
+        EventSection(vm, unit)
+
         BatterySection(vm, fn)
 
         SectionTitle("Logger")
@@ -215,10 +233,52 @@ fun MeterScreen(vm: AppViewModel) {
 }
 
 @Composable
-private fun StatText(label: String, value: String) {
+private fun StatText(label: String, value: String, below: String? = null) {
     Column {
         Text(label, color = Palette.textDim, fontSize = 11.sp)
         Text(value, color = Palette.text, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+        below?.let { Text(it, color = Palette.textDim, fontFamily = FontFamily.Monospace, fontSize = 10.sp) }
+    }
+}
+
+internal fun clock(atMs: Long): String = java.text.DateFormat.getTimeInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(atMs))
+
+/** "12.3 s", "4:05" or "2:04:05". */
+internal fun duration(ms: Long): String {
+    val s = ms / 1000
+    return when {
+        s < 60 -> "%.1f s".format(ms / 1000.0)
+        s < 3600 -> "%d:%02d".format(s / 60, s % 60)
+        else -> "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60)
+    }
+}
+
+/** A trend from seconds to days: the band spans the extremes in each stretch of time, the line is its mean. */
+@Composable
+fun LongTrendChart(columns: List<org.openosc.core.dmm.TrendColumn>, unit: String, modifier: Modifier = Modifier) {
+    if (columns.isEmpty()) return
+    val lo = columns.minOf { it.min }
+    val hi = columns.maxOf { it.max }
+    val t0 = columns.first().atMs
+    val t1 = columns.last().endMs.coerceAtLeast(t0 + 1)
+    Box(modifier.background(Palette.surface, RoundedCornerShape(10.dp)).padding(6.dp)) {
+        Canvas(Modifier.fillMaxSize()) {
+            val span = (hi - lo).let { if (it <= 0) maxOf(kotlin.math.abs(hi) * 1e-3, 1e-9) else it }
+            val y0 = lo - span * 0.1
+            fun y(v: Double) = size.height - ((v - y0) / (span * 1.2)).toFloat() * size.height
+            fun x(t: Long) = (t - t0).toFloat() / (t1 - t0) * size.width
+            for (k in 1..3) drawLine(Palette.grid, Offset(0f, size.height * k / 4f), Offset(size.width, size.height * k / 4f))
+            val mean = Path()
+            columns.forEachIndexed { i, c ->
+                val px = x((c.atMs + c.endMs) / 2)
+                if (c.max > c.min) drawLine(Palette.ok.copy(alpha = 0.35f), Offset(px, y(c.min)), Offset(px, y(c.max)), strokeWidth = maxOf(1.dp.toPx(), size.width / columns.size))
+                if (i == 0) mean.moveTo(px, y(c.mean)) else mean.lineTo(px, y(c.mean))
+            }
+            drawPath(mean, Palette.ok, style = Stroke(width = 1.5.dp.toPx()))
+        }
+        Text(Units.reading(hi, unit, 5), color = Palette.textDim, fontSize = 10.sp, modifier = Modifier.align(Alignment.TopStart))
+        Text(Units.reading(lo, unit, 5), color = Palette.textDim, fontSize = 10.sp, modifier = Modifier.align(Alignment.BottomStart))
+        Text("${clock(t0)} + ${duration(t1 - t0)}", color = Palette.textDim, fontSize = 10.sp, modifier = Modifier.align(Alignment.BottomEnd))
     }
 }
 
@@ -252,8 +312,8 @@ fun TrendChart(points: List<Pair<Long, Double>>, unit: String, modifier: Modifie
                 )
             }
         }
-        Text(Units.format(hi, unit, 5), color = Palette.textDim, fontSize = 10.sp, modifier = Modifier.align(Alignment.TopStart))
-        Text(Units.format(lo, unit, 5), color = Palette.textDim, fontSize = 10.sp, modifier = Modifier.align(Alignment.BottomStart))
+        Text(Units.reading(hi, unit, 5), color = Palette.textDim, fontSize = 10.sp, modifier = Modifier.align(Alignment.TopStart))
+        Text(Units.reading(lo, unit, 5), color = Palette.textDim, fontSize = 10.sp, modifier = Modifier.align(Alignment.BottomStart))
         Text("${(points.last().first - points.first().first) / 1000} s", color = Palette.textDim, fontSize = 10.sp, modifier = Modifier.align(Alignment.BottomEnd))
     }
 }

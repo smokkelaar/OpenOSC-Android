@@ -58,7 +58,7 @@ data class Preamble(
 
 /** One channel of a frame, in volts. [max] is set for peak (min/max) data. */
 class Trace(
-    /** Physical input, 1 or 2. */
+    /** Channel as the meter's screen names it, 1 or 2 (the input, unless Swap CH1/CH2 is on). */
     val channel: Int,
     val pre: Preamble,
     val min: FloatArray,

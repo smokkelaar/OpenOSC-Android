@@ -14,7 +14,7 @@ import org.openosc.core.scpi.ScpiSession
 enum class MeterFunction(val label: String, val unit: String, val configure: String, val names: Set<String>) {
     VDC("V DC", "V", "DMM:CONF:VOLT:DC", setOf("VOLT", "MVOLT")),
     VAC("V AC", "V", "DMM:CONF:VOLT:AC", setOf("VOLT AC", "MVOLT AC")),
-    ADC("A DC", "A", "DMM:CONF:CURR:DC", setOf("CURR", "MCURR")),
+    ADC("A DC", "A", "DMM:CONF:CURR:DC", setOf("CURR", "MCURR", "LOOP")),
     AAC("A AC", "A", "DMM:CONF:CURR:AC", setOf("CURR AC", "MCURR AC")),
     OHM("Ω", "Ω", "DMM:CONF:RES", setOf("RES")),
     CONT("Continuity", "Ω", "DMM:CONF:CONT", setOf("CONT")),
