@@ -97,11 +97,12 @@ class ScpiSession(private val transport: Transport) {
     /**
      * Sends a command that starts an instrument operation (a DMM function, range or AUTO) and
      * waits for it with *OPC? in the same lock, so other users of the link queue behind it
-     * instead of timing out. Returns the errors it queued.
+     * instead of timing out. Set-style commands in [before] go first in the same write.
+     * Returns the errors it queued.
      */
-    suspend fun operation(cmd: String, timeoutMs: Long = 10_000): List<String> = mutex.withLock {
+    suspend fun operation(cmd: String, timeoutMs: Long = 10_000, before: List<String> = emptyList()): List<String> = mutex.withLock {
         prepare()
-        send(listOf("*CLS", cmd, "*OPC?"))
+        send(listOf("*CLS") + before + listOf(cmd, "*OPC?"))
         receive("*OPC?", timeoutMs)
         val out = mutableListOf<String>()
         repeat(8) {

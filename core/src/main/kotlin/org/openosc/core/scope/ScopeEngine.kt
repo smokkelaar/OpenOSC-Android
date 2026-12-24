@@ -18,6 +18,7 @@ import org.openosc.core.model.Preamble
 import org.openosc.core.model.ScopeSettings
 import org.openosc.core.model.ScopeStatus
 import org.openosc.core.model.Sweep
+import org.openosc.core.model.Trace
 import org.openosc.core.proto.Parsers
 import org.openosc.core.scpi.ScpiSession
 import kotlin.math.max
@@ -67,6 +68,8 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
     private val _stats = MutableStateFlow(EngineStats())
     private val _recordInfo = MutableStateFlow<RecordInfo?>(null)
     private val _window = MutableStateFlow<FetchWindow?>(null)
+    private val _swapped = MutableStateFlow(false)
+    private val _autoSetupRunning = MutableStateFlow(false)
 
     val state: StateFlow<EngineState> = _state
     val info: StateFlow<DeviceInfo?> = _info
@@ -85,6 +88,16 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
     val stats: StateFlow<EngineStats> = _stats
     val recordInfo: StateFlow<RecordInfo?> = _recordInfo
     val window: StateFlow<FetchWindow?> = _window
+
+    /**
+     * The meter's "Swap CH1/CH2" display setting. The meter's screen then calls input 2 CH1, but
+     * remote commands and replies keep the inputs' own numbers. The engine translates, so a
+     * channel has the same name in the app as on the meter.
+     */
+    val swapped: StateFlow<Boolean> = _swapped
+
+    /** Auto Setup is at work on the meter: no frames until it ends. */
+    val autoSetupRunning: StateFlow<Boolean> = _autoSetupRunning
 
     /** Maximum points per channel for the running screen fetch. */
     @Volatile
@@ -139,6 +152,11 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
     private var lastSeq = -1L
     private var deepFetchedSeq = -1L // ACQ:FRAM? when the stopped record was fetched (-1: not known).
     private var lastSeqCheckMs = 0L
+    private var lastSwapMs = 0L
+    private var swapSupported = true
+
+    /** The sweep SINGLE replaced: the meter stays in Single for good, so RUN puts this one back. */
+    private var sweepBeforeSingle: Sweep? = null
     private var deepFetched = false
     private var nanStreak = 0
     private var rolling = false
@@ -173,6 +191,8 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
 
     private sealed class Control {
         class Cmd(val text: String, val affectsWindow: Boolean = true) : Control()
+        /** A command the meter works on for a while (Auto Setup): the link waits for its end. */
+        class Operation(val text: String) : Control()
         class Query(val text: String, val result: (String?) -> Unit) : Control()
     }
 
@@ -196,6 +216,12 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
     }
 
     fun run() {
+        val sweep = sweepBeforeSingle
+        sweepBeforeSingle = null
+        if (sweep != null && _status.value?.sweep == Sweep.SINGLE) {
+            _status.value = _status.value?.copy(sweep = sweep)
+            send("TRIG:SWE ${sweep.scpi}", affectsWindow = false)
+        }
         send("RUN")
         _status.value = _status.value?.copy(triggerState = "RUN")
         deepFetched = false
@@ -204,11 +230,24 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
     fun stopAcquisition() = send("STOP")
 
     fun single() {
+        val sweep = _status.value?.sweep
+        if (sweep != null && sweep != Sweep.SINGLE) {
+            sweepBeforeSingle = sweep
+            _status.value = _status.value?.copy(sweep = Sweep.SINGLE)
+        }
         send("SING")
         deepFetched = false
     }
 
-    fun autoSetup() = send("AUT")
+    /**
+     * Auto Setup tries several settings and needs every record free each time: a frame read
+     * meanwhile makes the meter give up ("cannot apply acquisition"). So the record is released
+     * and the link is held until the meter is done.
+     */
+    fun autoSetup() {
+        commandsPending.incrementAndGet()
+        if (!controls.trySend(Control.Operation("AUT")).isSuccess) commandsPending.decrementAndGet()
+    }
 
     /** Forces a trigger while armed; a stopped (held) record has nothing to force, as on the meter. */
     fun forceTrigger() {
@@ -330,6 +369,7 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
     }
 
     fun setSweep(sweep: Sweep) {
+        sweepBeforeSingle = null
         _status.value = _status.value?.copy(sweep = sweep)
         send("TRIG:SWE ${sweep.scpi}", affectsWindow = false)
     }
@@ -371,7 +411,7 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
                 when (c) {
                     is Control.Cmd -> {
                         try {
-                            session.command(c.text, checkError = true)
+                            session.command(physical(c.text), checkError = true)
                         } finally {
                             commandsSent++
                             commandsPending.decrementAndGet()
@@ -382,7 +422,22 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
                             windowDirty = true
                         }
                     }
-                    is Control.Query -> c.result(session.query(c.text))
+                    is Control.Operation -> {
+                        _autoSetupRunning.value = true
+                        try {
+                            // WAV:SNAP lets go of the record the last frame was read from.
+                            session.operation(c.text, AUTO_SETUP_TIMEOUT_MS, before = listOf("WAV:SNAP"))
+                                .forEach { session.note("! ${c.text}: $it") }
+                        } finally {
+                            _autoSetupRunning.value = false
+                            commandsSent++
+                            commandsPending.decrementAndGet()
+                        }
+                        settingsDirty = true
+                        recordDirty = true
+                        windowDirty = true
+                    }
+                    is Control.Query -> c.result(session.query(physical(c.text)))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -394,6 +449,48 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
 
     private fun header(cmd: String): String = cmd.substringBefore(' ').uppercase()
 
+    // ------------------------------------------------------------------ Swap CH1/CH2
+
+    /** [cmd] with the app's channel numbers turned into the meter's inputs. */
+    private fun physical(cmd: String): String = if (_swapped.value) swapChannelNames(cmd) else cmd
+
+    private fun logical(s: ScopeSettings): ScopeSettings =
+        if (!_swapped.value) s else s.copy(triggerSource = 3 - s.triggerSource, channels = s.channels.reversed())
+
+    private fun logical(st: ScopeStatus): ScopeStatus =
+        if (!_swapped.value) st else st.copy(counterHz = st.counterHz.reversed())
+
+    private fun logical(f: Frame): Frame =
+        if (!_swapped.value) f else Frame(f.seq, f.traces.map { Trace(3 - it.channel, it.pre, it.min, it.max) }.sortedBy { it.channel }, f.kind, f.receivedAtMs)
+
+    private suspend fun readSwap() {
+        lastSwapMs = now()
+        if (!swapSupported) return
+        val line = session.query("SYST:SET? \"display.swap_channels\"")?.trim()?.trim('"')
+        val on = Parsers.bool(line) ?: line?.lowercase()?.toBooleanStrictOrNull()
+        if (on == null) {
+            // OpenOSC 0.23.2 and older do not report it.
+            if (line == "NAN") swapSupported = false
+            return
+        }
+        if (on == _swapped.value) return
+        _swapped.value = on
+        session.note(if (on) ". the meter shows CH1 and CH2 swapped: following it" else ". CH1 and CH2 as wired")
+        settingsDirty = true
+        windowDirty = true
+        recordDirty = true
+        deepFetched = false
+        _overview.value = null
+        overviewStale = true
+    }
+
+    /** True for a frame the meter had to break off: it pads the rest with zeros and queues -230. */
+    private suspend fun interrupted(data: ByteArray): Boolean {
+        if (!endsInPadding(data)) return false
+        // A signal below the screen reads as zeros too: only the error tells them apart.
+        return session.readErrors().any { it.startsWith("-230") }
+    }
+
     // ------------------------------------------------------------------ acquisition
 
     private suspend fun connect() {
@@ -403,6 +500,7 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
         _info.value = info
         session.note(". connected: $idn")
         session.command("*CLS")
+        readSwap()
         readSettings()
         readStatus()
         val peak = session.query("WAV:POIN:MODE?")?.let { it != "NAN" } ?: false
@@ -421,7 +519,7 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
             val parts = Parsers.SETTINGS_FIELDS.map { session.query(it) ?: "NAN" }
             line = parts.joinToString("|")
         }
-        val s = Parsers.parseSettings(line) ?: return
+        val s = logical(Parsers.parseSettings(line) ?: return)
         // Read before a command the user gave (or while one waits): it would undo the optimistic
         // value until the next read. Read again after it, unless commands keep coming for 2 s.
         if ((commandsPending.get() > 0 || commandsSent != sentBefore) && _settings.value != null && now() - lastSettingsMs < 2000) {
@@ -447,7 +545,7 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
         if (line == null || line == "NAN") {
             line = Parsers.STATUS_FIELDS.map { session.query(it) ?: "NAN" }.joinToString("|")
         }
-        val st = Parsers.parseStatus(line) ?: return
+        val st = logical(Parsers.parseStatus(line) ?: return)
         val wasStopped = _status.value?.stopped ?: false
         _status.value = st
         lastStatusMs = now()
@@ -512,7 +610,8 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
         val rec = _recordInfo.value
         val recordMs = if (rec != null) (rec.count * rec.sampleInterval * 1000.0).toLong() else 1000L
         val transferMs = (expectedBytes * 1000.0 / linkBytesPerSecond.coerceAtLeast(100.0)).toLong()
-        return (2500L + recordMs + transferMs).coerceAtMost(205_000L)
+        // The meter waits for a fresh record up to 1 s plus the record and a quarter of it (at least 1 s more).
+        return (2500L + recordMs + recordMs / 4 + transferMs).coerceAtMost(255_000L)
     }
 
     private suspend fun acquisitionLoop() {
@@ -523,6 +622,7 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
         while (currentCoroutineContext().isActive) {
             val t0 = now()
             if (settingsDirty || t0 - lastSettingsMs > 1200) readSettings()
+            if (t0 - lastSwapMs > SWAP_INTERVAL_MS) readSwap()
             if (t0 - lastStatusMs > 400) readStatus()
             val st = _status.value
             val stopped = st?.stopped == true
@@ -579,7 +679,14 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
                 continue
             }
             nanStreak = 0
-            val f = Parsers.parseFrameBlock(data, if (rolling) FrameKind.VIEW else FrameKind.WAVE)
+            if (interrupted(data)) {
+                session.note(". the meter broke off a frame: skipped")
+                skipped++
+                recordDirty = true
+                windowDirty = true
+                continue
+            }
+            val f = Parsers.parseFrameBlock(data, if (rolling) FrameKind.VIEW else FrameKind.WAVE)?.let { logical(it) }
             if (f == null) {
                 session.note("! unreadable frame block (${data.size} bytes)")
                 skipped++
@@ -603,7 +710,7 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
                 lastOverviewMs = now
                 overviewStale = false
                 session.queryBlock("WAV:ENV? $OVERVIEW_BUCKETS", frameTimeoutMs())?.let { env ->
-                    Parsers.parseFrameBlock(env, FrameKind.ENVELOPE)?.let { _overview.value = it }
+                    Parsers.parseFrameBlock(env, FrameKind.ENVELOPE)?.let { _overview.value = logical(it) }
                 }
             }
             if (firmwareMeasurementsEnabled && _info.value?.hasMeasure == true && now - lastMeasMs > 300) {
@@ -649,7 +756,8 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
         session.commands(listOf("WAV:STAR 1", "WAV:STOP ${rec.count}", "WAV:POIN $points"))
         val expected = (if (points == 0) rec.count else points * 2).toLong() * enabled
         val data = session.queryBlock("WAV:FRAM?", frameTimeoutMs(expected)) ?: return false
-        val f = Parsers.parseFrameBlock(data, FrameKind.RECORD) ?: return false
+        if (interrupted(data)) return false
+        val f = Parsers.parseFrameBlock(data, FrameKind.RECORD)?.let { logical(it) } ?: return false
         _record.value = f
         _frame.value = f
         session.note(". record fetched: ${rec.count} samples, ${data.size} bytes")
@@ -661,7 +769,7 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
         val out = HashMap<Int, FirmwareMeasurements>()
         for (ch in 1..2) {
             if (!s.channel(ch).enabled) continue
-            session.command("WAV:SOUR CHAN$ch")
+            session.command(physical("WAV:SOUR CHAN$ch"))
             session.query("WAV:MEAS? SCR")?.let { line -> Parsers.parseMeasurements(line)?.let { out[ch] = it } }
         }
         _firmwareMeas.value = out
@@ -678,6 +786,27 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
 
         /** Overview strip resolution: min/max pairs over the whole record (the desktop app uses 400). */
         const val OVERVIEW_BUCKETS = 400
+
+        /** How often the meter's Swap CH1/CH2 setting is read. */
+        const val SWAP_INTERVAL_MS = 5_000L
+
+        /** Auto Setup on a slow signal takes long; *OPC? answers when it ends. */
+        const val AUTO_SETUP_TIMEOUT_MS = 120_000L
+
+        private val channelName = Regex("CHAN(?:nel)?([12])", RegexOption.IGNORE_CASE)
+
+        /** CHAN1 and CHAN2 exchanged in a command (in its header and its argument). */
+        fun swapChannelNames(cmd: String): String =
+            channelName.replace(cmd) { m -> m.value.dropLast(1) + if (m.groupValues[1] == "1") "2" else "1" }
+
+        private const val PADDING_BYTES = 64
+
+        /** Whether a block ends in a long run of zero bytes, with something else before it. */
+        fun endsInPadding(data: ByteArray): Boolean {
+            if (data.size < 4 * PADDING_BYTES) return false
+            for (i in data.size - PADDING_BYTES until data.size) if (data[i] != 0.toByte()) return false
+            return true
+        }
 
         /** Screen time span for the settings: left and right edge relative to the trigger. */
         fun screenSpan(s: ScopeSettings): Pair<Double, Double> {

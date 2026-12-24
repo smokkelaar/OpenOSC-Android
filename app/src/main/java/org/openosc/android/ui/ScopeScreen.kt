@@ -479,7 +479,8 @@ private fun TransportRow(vm: AppViewModel, s: ScopeSettings?, st: ScopeStatus?, 
     ) {
         CompactButton(if (stopped) "RUN" else "STOP", if (stopped) Palette.ok else Palette.bad) { if (stopped) e.run() else e.stopAcquisition() }
         CompactButton("SINGLE", if (st?.sweep == Sweep.SINGLE) Palette.warn else Palette.accent) { e.single() }
-        CompactButton("AUTO") { e.autoSetup() }
+        val autoRunning by e.autoSetupRunning.collectAsState()
+        CompactButton(if (autoRunning) "AUTO…" else "AUTO", if (autoRunning) Palette.warn else Palette.accent) { if (!autoRunning) e.autoSetup() }
         Box {
             var menu by remember { mutableStateOf(false) }
             CompactButton("PNG", Palette.text, filled = false) { menu = true }
