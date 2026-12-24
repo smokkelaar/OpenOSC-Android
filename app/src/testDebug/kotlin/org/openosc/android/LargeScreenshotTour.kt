@@ -1,8 +1,12 @@
 package org.openosc.android
 
+import android.view.KeyEvent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -12,7 +16,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -35,6 +42,7 @@ import org.robolectric.shadows.ShadowLooper
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
+@OptIn(ExperimentalTestApi::class)
 abstract class LargeScreenshotTour(private val size: String) {
     @get:Rule
     val compose = createComposeRule()
@@ -95,6 +103,54 @@ abstract class LargeScreenshotTour(private val size: String) {
         settle(600)
     }
 
+    /** Mouse wheel and keyboard, as on a tablet with a keyboard cover. */
+    private fun checkMouseAndKeyboard() {
+        val e = vm.engine.value!!
+        fun expect(what: String, value: () -> Any?, action: () -> Unit) {
+            val before = value()
+            action()
+            settle(600)
+            check(value() != before) { "$what changed nothing: $before" }
+        }
+        val time = { e.settings.value!!.timeScale }
+        val volts = { e.settings.value!!.channel(1).scale }
+        fun wheel(delta: Float) = compose.onNodeWithTag("waveform").performMouseInput { moveTo(center); scroll(delta) }
+        expect("the wheel", time) { wheel(-1f) }
+        expect("the wheel back", time) { wheel(1f) }
+        fun key(code: Int, ctrl: Boolean = false) = check(vm.onKeyboard(code, ctrl)) { "key $code not used" }
+        expect("+", time) { key(KeyEvent.KEYCODE_EQUALS) }
+        expect("−", time) { key(KeyEvent.KEYCODE_MINUS) }
+        key(KeyEvent.KEYCODE_1)
+        expect("Page Up", volts) { key(KeyEvent.KEYCODE_PAGE_UP) }
+        expect("Page Down", volts) { key(KeyEvent.KEYCODE_PAGE_DOWN) }
+        expect("Ctrl+2", { vm.activeTab.value }) { key(KeyEvent.KEYCODE_2, ctrl = true) }
+        expect("Ctrl+1", { vm.activeTab.value }) { key(KeyEvent.KEYCODE_1, ctrl = true) }
+        check(vm.activeTab.value == "SCOPE") { "on ${vm.activeTab.value}" }
+    }
+
+    /** A stopped record: the wheel zooms into it, a drag pans it, a double-tap leaves the zoom. */
+    private fun checkStoppedGestures() {
+        val e = vm.engine.value!!
+        val plot = compose.onNodeWithTag("waveform")
+        val trigger = e.settings.value!!.triggerPosition
+        e.stopAcquisition()
+        settle(1500)
+        check(e.status.value?.stopped == true) { "not stopped" }
+        plot.performMouseInput { moveTo(center); scroll(-1f) }
+        settle(300)
+        val zoomed = checkNotNull(vm.localWindow.value) { "the wheel did not zoom: stopped ${e.status.value?.stopped}, time/div ${e.settings.value?.timeScale}" }
+        plot.performTouchInput { swipe(center, center + Offset(width * 0.2f, 0f), 200) }
+        settle(300)
+        val panned = checkNotNull(vm.localWindow.value) { "the drag left the zoom" }
+        check(panned.first < zoomed.first) { "the drag did not pan: $zoomed to $panned" }
+        check(e.settings.value!!.triggerPosition == trigger) { "the drag moved the trigger of a stopped scope" }
+        plot.performTouchInput { doubleClick(center) }
+        settle(600)
+        check(vm.localWindow.value == null) { "the double-tap kept the zoom" }
+        e.run()
+        settle(800)
+    }
+
     @Test
     fun tour() {
         shot("$size-0-connect")
@@ -107,6 +163,8 @@ abstract class LargeScreenshotTour(private val size: String) {
         settle(1500)
         shot("$size-1-scope")
         checkTimeBase()
+        checkMouseAndKeyboard()
+        checkStoppedGestures()
         tap("Measure")
         vm.updateView { it.copy(measurements = listOf(Measurement.FREQ, Measurement.VPP, Measurement.RMS, Measurement.RISE)) }
         vm.updateProcessing { it.copy(fftChannel = 1) }

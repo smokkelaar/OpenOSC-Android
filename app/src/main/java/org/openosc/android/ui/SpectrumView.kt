@@ -76,7 +76,9 @@ fun SpectrumView(
                 while (d < nyq) {
                     val x = xOf(d)
                     nc.drawLine(x, 0f, x, h, grid)
-                    nc.drawText(Units.format(d, "Hz", 2), x + 2 * density, h - 4 * density, text)
+                    val label = Units.format(d, "Hz", 2)
+                    // The last decade can lie against the right edge.
+                    nc.drawText(label, minOf(x + 2 * density, w - text.measureText(label) - 2 * density), h - 4 * density, text)
                     d *= 10
                 }
             } else {

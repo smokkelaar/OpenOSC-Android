@@ -11,12 +11,16 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -52,6 +56,9 @@ sealed class PlotGesture {
 
     /** A cursor moved: 0/1 time cursors (x fraction), 2/3 voltage cursors (y fraction). */
     data class Cursor(val which: Int, val frac: Float) : PlotGesture()
+
+    /** Shift and the mouse wheel: V/div of the selected channel, one step up (+1) or down (-1). */
+    data class Scale(val dir: Int) : PlotGesture()
 
     data object DoubleTap : PlotGesture()
 
@@ -89,6 +96,9 @@ private class Buffers {
     }
 }
 
+/** One notch of the wheel: just past what a running scope needs for one step of the time base. */
+private const val WHEEL_ZOOM = 1.4f
+
 @Composable
 fun WaveformView(
     processed: ProcessedFrame?,
@@ -120,6 +130,9 @@ fun WaveformView(
     val textPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE } }
     val fillPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL } }
 
+    // The gesture loops outlive many frames: they must see the latest state, not the first one.
+    val onGestureNow by rememberUpdatedState(onGesture)
+    val viewNow by rememberUpdatedState(view)
     val gestureModifier = Modifier
         .pointerInput(view.cursors) {
             awaitEachGesture {
@@ -131,12 +144,12 @@ fun WaveformView(
                 // Which handle did the finger land on?
                 var cursor = -1
                 if (view.cursors == CursorMode.TIME || view.cursors == CursorMode.BOTH) {
-                    if (abs(down.position.x - view.cursorT1 * w) < slop) cursor = 0
-                    else if (abs(down.position.x - view.cursorT2 * w) < slop) cursor = 1
+                    if (abs(down.position.x - viewNow.cursorT1 * w) < slop) cursor = 0
+                    else if (abs(down.position.x - viewNow.cursorT2 * w) < slop) cursor = 1
                 }
                 if (cursor < 0 && (view.cursors == CursorMode.VOLTAGE || view.cursors == CursorMode.BOTH)) {
-                    if (abs(down.position.y - view.cursorV1 * h) < slop) cursor = 2
-                    else if (abs(down.position.y - view.cursorV2 * h) < slop) cursor = 3
+                    if (abs(down.position.y - viewNow.cursorV1 * h) < slop) cursor = 2
+                    else if (abs(down.position.y - viewNow.cursorV2 * h) < slop) cursor = 3
                 }
                 val region = when {
                     cursor >= 0 -> 0
@@ -155,27 +168,46 @@ fun WaveformView(
                     when {
                         region == 0 -> {
                             val p = event.changes.first().position
-                            if (cursor < 2) onGesture(PlotGesture.Cursor(cursor, (p.x / w).coerceIn(0f, 1f)))
-                            else onGesture(PlotGesture.Cursor(cursor, (p.y / h).coerceIn(0f, 1f)))
+                            if (cursor < 2) onGestureNow(PlotGesture.Cursor(cursor, (p.x / w).coerceIn(0f, 1f)))
+                            else onGestureNow(PlotGesture.Cursor(cursor, (p.y / h).coerceIn(0f, 1f)))
                         }
                         multi -> {
                             if (zoom != 1f) {
                                 val c = event.calculateCentroid()
-                                onGesture(PlotGesture.Zoom(zoom, (c.x / w).coerceIn(0f, 1f)))
+                                onGestureNow(PlotGesture.Zoom(zoom, (c.x / w).coerceIn(0f, 1f)))
                             }
-                            if (pan.x != 0f) onGesture(PlotGesture.Pan(pan.x / w))
+                            if (pan.x != 0f) onGestureNow(PlotGesture.Pan(pan.x / w))
                         }
-                        region == 1 -> if (pan.y != 0f) onGesture(PlotGesture.Offset(-pan.y / divPx))
-                        region == 2 -> if (pan.y != 0f) onGesture(PlotGesture.Level(-pan.y / divPx))
-                        else -> if (pan.x != 0f) onGesture(PlotGesture.Pan(pan.x / w))
+                        region == 1 -> if (pan.y != 0f) onGestureNow(PlotGesture.Offset(-pan.y / divPx))
+                        region == 2 -> if (pan.y != 0f) onGestureNow(PlotGesture.Level(-pan.y / divPx))
+                        else -> if (pan.x != 0f) onGestureNow(PlotGesture.Pan(pan.x / w))
                     }
                     event.changes.forEach { if (it.positionChanged()) it.consume() }
                 }
-                if (moved) onGesture(PlotGesture.End)
+                if (moved) onGestureNow(PlotGesture.End)
             }
         }
         .pointerInput(Unit) {
-            detectTapGestures(onDoubleTap = { onGesture(PlotGesture.DoubleTap) })
+            // Mouse wheel on a tablet or a Chromebook: the time base (or the zoom) under the pointer.
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    if (event.type != PointerEventType.Scroll) continue
+                    val change = event.changes.first()
+                    val dy = change.scrollDelta.y.takeIf { it != 0f } ?: change.scrollDelta.x
+                    if (dy == 0f) continue
+                    if (event.keyboardModifiers.isShiftPressed) {
+                        onGestureNow(PlotGesture.Scale(if (dy > 0) 1 else -1))
+                    } else {
+                        onGestureNow(PlotGesture.Zoom(if (dy < 0) WHEEL_ZOOM else 1 / WHEEL_ZOOM, (change.position.x / size.width).coerceIn(0f, 1f)))
+                        onGestureNow(PlotGesture.End)
+                    }
+                    change.consume()
+                }
+            }
+        }
+        .pointerInput(Unit) {
+            detectTapGestures(onDoubleTap = { onGestureNow(PlotGesture.DoubleTap) })
         }
 
     Canvas(modifier = modifier.then(gestureModifier)) {

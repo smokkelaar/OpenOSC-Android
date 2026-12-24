@@ -75,6 +75,7 @@ private fun AppContent(vm: AppViewModel) {
         vm.activeTab.value = tab.name
         vm.pipContent.value = if (tab == Tab.METER) AppViewModel.PipContent.METER else AppViewModel.PipContent.SCOPE
     }
+    LaunchedEffect(vm) { vm.tabRequests.collect { tab = Tab.valueOf(it) } }
     if (!connected) {
         ConnectScreen(vm)
         return

@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -128,7 +129,8 @@ fun ScopeScreen(vm: AppViewModel) {
                 val plot = plotLayer.toImageBitmap().asAndroidBitmap()
                 val stampText = java.text.DateFormat.getDateTimeInstance().format(java.util.Date())
                 val check = vm.lastCheck.value
-                val lines = org.openosc.core.analysis.Report.lines(processed, settings, view.measurements, stampText, e.info.value?.model) +
+                val shown = vm.frozen.value ?: vm.processed.value
+                val lines = org.openosc.core.analysis.Report.lines(shown, settings, view.measurements, stampText, e.info.value?.model) +
                     // A guided check's verdict documents the picture too (a repair record).
                     (check?.let { (title, r) -> listOf("$title: ${r.summary}") + r.lines.map { "  ${it.label}  ${it.value}" } } ?: emptyList())
                 val out = java.io.ByteArrayOutputStream()
@@ -171,17 +173,24 @@ fun ScopeScreen(vm: AppViewModel) {
         Ladders.nearest(max(vpp / 6.0, 1e-3))
     } ?: 1.0
 
+    // The plot's gesture loops outlive many recompositions and may keep the first onGesture they
+    // got, so it reads these from state: after STOP a drag has to pan the record, not the trigger.
+    val stoppedNow by rememberUpdatedState(stopped)
+    val windowNow by rememberUpdatedState(window)
+    val mathAutoNow by rememberUpdatedState(mathAuto)
+
     fun onGesture(g: PlotGesture) {
+        val window = windowNow
         val cur = vm.engine.value?.settings?.value ?: return
         val span = window.second - window.first
         when (g) {
-            is PlotGesture.Pan -> if (stopped) {
+            is PlotGesture.Pan -> if (stoppedNow) {
                 val d = -g.dxFrac * span
                 vm.localWindow.value = (window.first + d) to (window.second + d)
             } else {
                 e.setTriggerPosition(cur.triggerPosition + g.dxFrac * 100.0)
             }
-            is PlotGesture.Zoom -> if (stopped) {
+            is PlotGesture.Zoom -> if (stoppedNow) {
                 val minSpan = 1e-9
                 val newSpan = (span / g.factor).coerceAtLeast(minSpan)
                 val anchor = window.first + g.centerFrac * span
@@ -200,7 +209,7 @@ fun ScopeScreen(vm: AppViewModel) {
             is PlotGesture.Offset -> {
                 val ch = view.selectedChannel
                 if (ch == MATH_CHANNEL) {
-                    val sc = if (view.mathScale > 0) view.mathScale else mathAuto
+                    val sc = if (view.mathScale > 0) view.mathScale else mathAutoNow
                     vm.updateView { it.copy(mathOffset = it.mathOffset + g.dyDiv * sc) }
                 } else {
                     val c = cur.channel(ch)
@@ -219,7 +228,8 @@ fun ScopeScreen(vm: AppViewModel) {
                     else -> it.copy(cursorV2 = g.frac)
                 }
             }
-            PlotGesture.DoubleTap -> if (stopped) vm.localWindow.value = null else e.setTriggerPosition(50.0)
+            is PlotGesture.Scale -> if (view.selectedChannel != MATH_CHANNEL) e.stepChannelScale(view.selectedChannel, g.dir)
+            PlotGesture.DoubleTap -> if (stoppedNow) vm.localWindow.value = null else e.setTriggerPosition(50.0)
             PlotGesture.End -> zoomAcc[0] = 1f
         }
     }
@@ -245,7 +255,7 @@ fun ScopeScreen(vm: AppViewModel) {
                 mathAutoScale = mathAuto,
                 triggerState = st?.triggerState,
                 onGesture = ::onGesture,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().testTag("waveform"),
                 marks = searchMarks.first,
                 markSelected = searchMarks.second,
             )

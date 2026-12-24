@@ -72,6 +72,9 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   and a front panel stays beside the trace, with V/div and position of both channels, the
   trigger and the generator; the other screens use two or three columns. A phone on its side
   gives its whole width to the trace.
+- Keyboard and mouse on a tablet or Chromebook: Space runs or stops, S single, + and − the
+  time base, 1 and 2 with Page Up/Down the V/div, Ctrl+1 to 5 the tabs; the wheel zooms
+  under the pointer.
 - Cursors in time and voltage, with absolute values, Δ and 1/Δt.
 - A signal guess with hints (sine, square, PWM, noise, clipping, …).
 - Guided checks: one tap sets the scope up and every frame gets a plain verdict:

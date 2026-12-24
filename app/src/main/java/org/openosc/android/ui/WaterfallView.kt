@@ -95,7 +95,9 @@ fun WaterfallView(waterfall: Waterfall, version: Long, rangeDb: Float = 80f, mod
                 while (d < waterfall.fMax) {
                     val x = (log10(d / waterfall.fMin) / log10(waterfall.fMax / waterfall.fMin) * w).toFloat()
                     nc.drawLine(x, h - 6 * density, x, h, grid)
-                    nc.drawText(Units.format(d, "Hz", 2), x + 2 * density, h - 4 * density, text)
+                    val label = Units.format(d, "Hz", 2)
+                    // The last decade can lie against the right edge.
+                    nc.drawText(label, minOf(x + 2 * density, w - text.measureText(label) - 2 * density), h - 4 * density, text)
                     d *= 10
                 }
             } else {

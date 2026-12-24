@@ -5,7 +5,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -33,12 +35,13 @@ fun OverviewStrip(
     val t0 = traces.minOfOrNull { it.t0 } ?: 0.0
     val t1 = traces.maxOfOrNull { it.tEnd } ?: 0.0
     val span = t1 - t0
+    val seek by rememberUpdatedState(onSeek)
     val seekModifier = Modifier
         .pointerInput(t0, span) {
-            detectTapGestures { p -> if (span > 0) onSeek(t0 + p.x / size.width * span) }
+            detectTapGestures { p -> if (span > 0) seek(t0 + p.x / size.width * span) }
         }
         .pointerInput(t0, span) {
-            detectDragGestures { change, _ -> if (span > 0) onSeek(t0 + change.position.x / size.width * span) }
+            detectDragGestures { change, _ -> if (span > 0) seek(t0 + change.position.x / size.width * span) }
         }
     Canvas(modifier.then(seekModifier)) {
         val w = size.width

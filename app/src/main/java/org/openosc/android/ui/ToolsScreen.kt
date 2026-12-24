@@ -488,6 +488,7 @@ private fun HelpCard() {
                 "Drag sideways: move the trigger point (running) or pan through the record (stopped).",
                 "Drag up or down along the left edge: move the selected channel; along the right edge: the trigger level.",
                 "Double-tap: trigger point back to the middle, or leave the zoom when stopped.",
+                "Mouse: the wheel changes the timebase or the zoom, with Shift the V/div. Keyboard: Space runs or stops, S single, A auto, + and − the timebase, 1 and 2 pick a channel, Page Up and Page Down its V/div, Ctrl+1 to Ctrl+5 the tabs.",
                 "Cursors: turn them on under Cursors, then drag the lines.",
                 "STOP fetches the whole record; the strip above the plot shows where you are in it.",
                 "History & mask: slide back through the last 100 frames, or let every frame be checked against REF.",
