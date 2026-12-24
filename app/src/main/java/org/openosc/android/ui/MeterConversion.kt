@@ -36,7 +36,7 @@ import org.openosc.core.scope.Units
 
 /** A number field that applies what is typed as soon as it is a number. */
 @Composable
-private fun NumberField(label: String, value: Double?, modifier: Modifier = Modifier, optional: Boolean = false, onChange: (Double?) -> Unit) {
+internal fun NumberField(label: String, value: Double?, modifier: Modifier = Modifier, optional: Boolean = false, onChange: (Double?) -> Unit) {
     var text by remember { mutableStateOf(value?.let { numberText(it) } ?: "") }
     val parsed = Units.parse(text)
     OutlinedTextField(
@@ -103,7 +103,6 @@ private val scalePresets = listOf(
 
 @Composable
 private fun ConversionSettings(kind: ConversionKind, c: Conversion, mv: MeterView, set: (Conversion) -> Unit) {
-    val half = Modifier.fillMaxWidth(0.48f)
     // Fields hold their own text; a preset or button fills them anew.
     var fill by remember { mutableStateOf(0) }
     when (kind) {
@@ -115,8 +114,8 @@ private fun ConversionSettings(kind: ConversionKind, c: Conversion, mv: MeterVie
             }
             key(fill) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField("Ω at 0 °C", c.rtdOhms, half) { v -> if (v != null && v > 0) set(c.copy(rtdOhms = v)) }
-                    NumberField("Leads, Ω", c.leadOhms, half) { v -> if (v != null) set(c.copy(leadOhms = v)) }
+                    NumberField("Ω at 0 °C", c.rtdOhms, Modifier.weight(1f)) { v -> if (v != null && v > 0) set(c.copy(rtdOhms = v)) }
+                    NumberField("Leads, Ω", c.leadOhms, Modifier.weight(1f)) { v -> if (v != null) set(c.copy(leadOhms = v)) }
                 }
             }
             val ohms = mv.reading?.value
@@ -126,8 +125,8 @@ private fun ConversionSettings(kind: ConversionKind, c: Conversion, mv: MeterVie
             }
         }
         ConversionKind.NTC -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NumberField("Ω at 25 °C", c.ntcOhms, half) { v -> if (v != null && v > 0) set(c.copy(ntcOhms = v)) }
-            NumberField("Beta, K", c.ntcBeta, half) { v -> if (v != null && v > 0) set(c.copy(ntcBeta = v)) }
+            NumberField("Ω at 25 °C", c.ntcOhms, Modifier.weight(1f)) { v -> if (v != null && v > 0) set(c.copy(ntcOhms = v)) }
+            NumberField("Beta, K", c.ntcBeta, Modifier.weight(1f)) { v -> if (v != null && v > 0) set(c.copy(ntcBeta = v)) }
         }
         ConversionKind.LOOP -> {
             FlowRow {
@@ -138,8 +137,8 @@ private fun ConversionSettings(kind: ConversionKind, c: Conversion, mv: MeterVie
             }
             key(fill) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField(if (c.loopFromZero) "At 0 mA" else "At 4 mA", c.loopLow, half) { v -> if (v != null) set(c.copy(loopLow = v)) }
-                    NumberField("At 20 mA", c.loopHigh, half) { v -> if (v != null) set(c.copy(loopHigh = v)) }
+                    NumberField(if (c.loopFromZero) "At 0 mA" else "At 4 mA", c.loopLow, Modifier.weight(1f)) { v -> if (v != null) set(c.copy(loopLow = v)) }
+                    NumberField("At 20 mA", c.loopHigh, Modifier.weight(1f)) { v -> if (v != null) set(c.copy(loopHigh = v)) }
                 }
                 UnitField(c.loopUnit) { set(c.copy(loopUnit = it)) }
             }
@@ -154,7 +153,7 @@ private fun ConversionSettings(kind: ConversionKind, c: Conversion, mv: MeterVie
                     set(c.copy(levelOhms = it))
                     fill++
                 }
-                key(fill) { NumberField("Load, Ω", c.levelOhms, half) { v -> if (v != null && v > 0) set(c.copy(levelOhms = v)) } }
+                key(fill) { NumberField("Load, Ω", c.levelOhms, Modifier.fillMaxWidth()) { v -> if (v != null && v > 0) set(c.copy(levelOhms = v)) } }
             }
         }
         ConversionKind.LINEAR -> {
@@ -166,8 +165,8 @@ private fun ConversionSettings(kind: ConversionKind, c: Conversion, mv: MeterVie
             }
             key(fill) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField("Factor", c.factor, half) { v -> if (v != null) set(c.copy(factor = v)) }
-                    NumberField("Offset", c.offset, half) { v -> if (v != null) set(c.copy(offset = v)) }
+                    NumberField("Factor", c.factor, Modifier.weight(1f)) { v -> if (v != null) set(c.copy(factor = v)) }
+                    NumberField("Offset", c.offset, Modifier.weight(1f)) { v -> if (v != null) set(c.copy(offset = v)) }
                 }
                 UnitField(c.unit) { set(c.copy(unit = it)) }
             }
@@ -176,12 +175,12 @@ private fun ConversionSettings(kind: ConversionKind, c: Conversion, mv: MeterVie
             val reads = mv.reading?.value
             key(fill) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField("Reads, °C", c.read1, half) { v -> if (v != null) set(c.copy(read1 = v)) }
-                    NumberField("Is, °C", c.true1, half) { v -> if (v != null) set(c.copy(true1 = v)) }
+                    NumberField("Reads, °C", c.read1, Modifier.weight(1f)) { v -> if (v != null) set(c.copy(read1 = v)) }
+                    NumberField("Is, °C", c.true1, Modifier.weight(1f)) { v -> if (v != null) set(c.copy(true1 = v)) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField("Reads (2nd point)", c.read2, half, optional = true) { set(c.copy(read2 = it)) }
-                    NumberField("Is (2nd point)", c.true2, half, optional = true) { set(c.copy(true2 = it)) }
+                    NumberField("Reads (2nd point)", c.read2, Modifier.weight(1f), optional = true) { set(c.copy(read2 = it)) }
+                    NumberField("Is (2nd point)", c.true2, Modifier.weight(1f), optional = true) { set(c.copy(true2 = it)) }
                 }
             }
             if (reads != null) FlowRow {

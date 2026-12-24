@@ -36,6 +36,14 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   removed and the CRC and ACK checked; probe CAN-H, CAN-L, a transceiver's RX pin, or both
   wires for the differential signal (CH1 − CH2). LIN with break, sync, the identifier's
   parity and the classic or enhanced checksum.
+  A CAN database (.dbc) turns the frames into named values with units.
+- 21 more protocols, each as readable text with its checksum tested: Modbus RTU, DMX512, MIDI,
+  NMEA 0183, K-Line/KWP2000, PROFIBUS-DP, M-Bus, S.BUS, CRSF/ELRS, DShot, SMBus with PEC,
+  WS2812 LEDs, SENT, SWD, PS/2, Wiegand, rotary encoders, DALI, DCC (model railways), RC-5 and
+  RC-6 remotes. Decoded frames export as CSV, and the app says when the time base is too
+  coarse for the bits. The demo sends one of each.
+- A low-pass, high-pass or notch filter on each channel itself, and channels in amps (or any
+  unit) with a current clamp or another sensor. Cursors mark where they cross the traces.
 - Trigger types: edge, pulse width, runt, rise/fall time and video (PAL/NTSC, field or line).
 - Search and navigate a stopped record: every rising or falling edge, positive or negative
   pulse, runt or gap, optionally wider or narrower than a limit, with the min, mean and max

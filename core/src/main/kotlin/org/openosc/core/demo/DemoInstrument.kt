@@ -97,7 +97,7 @@ class DemoInstrument(
     val signalFrequency1 = 1000.0
     val signalFrequency2 = 5000.0
 
-    // CH2's demo signal (DEMO:SIG2 PWM|UART|CAN|LIN): a bus for the protocol decoders.
+    // CH2's demo signal (DEMO:SIG2 PWM|UART|CAN|LIN or a Protocol's name): a bus for the protocol decoders.
     private var sig2 = "PWM"
     private var busBits: List<IntArray> = emptyList()
     private var busRate = 0.0
@@ -105,8 +105,16 @@ class DemoInstrument(
     private var busHigh = 3.3
     private var busLow = 0.0
 
+    // A message of one of the phone's other decoders: on CH2, or on both channels when it has two lines.
+    private var protocolSignal: ProtocolSignal? = null
+
     private fun setBus(kind: String) {
         sig2 = kind
+        protocolSignal = org.openosc.core.analysis.Protocol.entries.firstOrNull { it.name == kind }?.let { ProtocolSignal.of(it) }
+        if (protocolSignal != null) {
+            busBits = emptyList()
+            return
+        }
         fun uart(bytes: List<Int>) = bytes.flatMap { b -> listOf(0) + List(8) { (b shr it) and 1 } + listOf(1) }
         when (kind) {
             "UART" -> {
@@ -338,7 +346,13 @@ class DemoInstrument(
         return 1.0 * sin(w * t + phase) + 0.05 * sin(3 * w * t + 3 * phase)
     }
 
-    private fun signal(ch: Int, t: Double, phase: Double): Double = when (ch) {
+    private fun signal(ch: Int, t: Double, phase: Double): Double {
+        val p = protocolSignal
+        if (p != null && (ch == 2 || p.twoLines)) return (if (p.high(t, second = ch == 2 && p.twoLines)) 3.3 else 0.0) + 0.015 * random.nextGaussian()
+        return analogSignal(ch, t, phase)
+    }
+
+    private fun analogSignal(ch: Int, t: Double, phase: Double): Double = when (ch) {
         1 -> if (battery) {
             org.openosc.core.analysis.BatteryIr.demoCell(t + clock() / 1e9) + 0.02 * random.nextGaussian()
         } else if (coil != "OFF") {

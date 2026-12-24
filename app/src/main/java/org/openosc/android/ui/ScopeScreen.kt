@@ -55,6 +55,9 @@ import kotlinx.coroutines.withContext
 import org.openosc.android.AppViewModel
 import org.openosc.android.Connection
 import org.openosc.android.CursorMode
+import org.openosc.android.ViewOptions
+import org.openosc.android.measured
+import org.openosc.android.quantity
 import org.openosc.android.TrendTarget
 import org.openosc.core.analysis.DecoderConfig
 import org.openosc.core.analysis.MATH_CHANNEL
@@ -274,7 +277,7 @@ fun ScopeScreen(vm: AppViewModel) {
                             fontSize = 11.sp,
                         )
                     }
-                    if (view.showMeasurements) MeasurementBar(processed, view.measurements)
+                    if (view.showMeasurements) MeasurementBar(processed, view)
                 processed?.power?.let { pw ->
                     Text(
                         "P ${Units.format(pw.real, "W", 4)}  S ${Units.format(pw.apparent, "VA", 4)}  PF ${"%.3f".format(pw.powerFactor)}",
@@ -354,8 +357,8 @@ fun ScopeScreen(vm: AppViewModel) {
             }
             val c1 = s?.channel(1)
             val c2 = s?.channel(2)
-            Choice("CH1 ${c1?.let { Units.format(it.scale, "V", 2) } ?: ""}", panel == ScopePanel.CH1, Palette.ch1) { toggle(ScopePanel.CH1) }
-            Choice("CH2 ${c2?.let { Units.format(it.scale, "V", 2) } ?: ""}", panel == ScopePanel.CH2, Palette.ch2) { toggle(ScopePanel.CH2) }
+            Choice("CH1 ${c1?.let { view.quantity(1, it.scale, 2) } ?: ""}", panel == ScopePanel.CH1, Palette.ch1) { toggle(ScopePanel.CH1) }
+            Choice("CH2 ${c2?.let { view.quantity(2, it.scale, 2) } ?: ""}", panel == ScopePanel.CH2, Palette.ch2) { toggle(ScopePanel.CH2) }
             Choice("Trig ${s?.let { "CH${it.triggerSource} ${if (it.triggerRising) "↑" else "↓"}" } ?: ""}", panel == ScopePanel.TRIG, Palette.trigger) { toggle(ScopePanel.TRIG) }
             Choice("Math", panel == ScopePanel.MATH || processing.math != null, Palette.math) { toggle(ScopePanel.MATH) }
             Choice("FFT", panel == ScopePanel.FFT || processing.fftChannel != 0) { toggle(ScopePanel.FFT) }
@@ -436,7 +439,7 @@ private fun ChannelLegend(s: ScopeSettings?, view: org.openosc.android.ViewOptio
             val c = s.channel(ch)
             if (!c.enabled) continue
             Text(
-                "CH$ch ${Units.format(c.scale, "V")}/div ${if (c.acCoupled) "AC" else "DC"}" + if (c.probe != 1.0) " ×${c.probe.toInt()}" else "",
+                "CH$ch ${view.quantity(ch, c.scale)}/div ${if (c.acCoupled) "AC" else "DC"}" + if (c.probe != 1.0) " ×${c.probe.toInt()}" else "",
                 color = Palette.channel(ch),
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace,
@@ -450,15 +453,15 @@ private fun ChannelLegend(s: ScopeSettings?, view: org.openosc.android.ViewOptio
 }
 
 @Composable
-private fun MeasurementBar(p: ProcessedFrame?, selected: List<Measurement>) {
+private fun MeasurementBar(p: ProcessedFrame?, view: ViewOptions) {
     if (p == null) return
     Column(Modifier.background(Palette.background.copy(alpha = 0.65f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 3.dp)) {
         for ((ch, m) in p.measurements.toSortedMap()) {
             // One unbreakable item per value, so a line never splits a number from its unit.
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(chName(ch), color = Palette.channel(ch), fontSize = 12.sp, fontFamily = FontFamily.Monospace, softWrap = false)
-                for (k in selected) {
-                    Text("${k.label} ${Units.format(m[k], k.unit, 4)}", color = Palette.channel(ch), fontSize = 12.sp, fontFamily = FontFamily.Monospace, softWrap = false, maxLines = 1)
+                for (k in view.measurements) {
+                    Text("${k.label} ${view.measured(ch, k, m[k])}", color = Palette.channel(ch), fontSize = 12.sp, fontFamily = FontFamily.Monospace, softWrap = false, maxLines = 1)
                 }
             }
         }
@@ -510,12 +513,14 @@ private fun ChannelPanel(vm: AppViewModel, ch: Int, s: ScopeSettings?, onClose: 
     val color = Palette.channel(ch)
     Panel("Channel $ch", onClose) {
         SwitchRow("Enabled", c.enabled) { e.setChannelEnabled(ch, it) }
-        Stepper("V/div", Units.format(c.scale, "V"), color, { e.stepChannelScale(ch, -1) }, { e.stepChannelScale(ch, +1) })
-        Stepper("Offset", Units.format(c.offset, "V"), color, { e.setChannelOffset(ch, c.offset - c.scale / 5) }, { e.setChannelOffset(ch, c.offset + c.scale / 5) }) {
+        Stepper((view.sensors[ch]?.unit ?: "V") + "/div", view.quantity(ch, c.scale), color, { e.stepChannelScale(ch, -1) }, { e.stepChannelScale(ch, +1) })
+        Stepper("Offset", view.quantity(ch, c.offset), color, { e.setChannelOffset(ch, c.offset - c.scale / 5) }, { e.setChannelOffset(ch, c.offset + c.scale / 5) }) {
             SmallButton("0") { e.setChannelOffset(ch, 0.0) }
         }
         ChoiceRow("Coupling", listOf(false, true), c.acCoupled, { if (it) "AC" else "DC" }, color) { e.setCoupling(ch, it) }
         ChoiceRow("Probe", listOf(1.0, 10.0, 100.0), c.probe, { "×${it.toInt()}" }, color) { e.setProbe(ch, it) }
+        SensorSettings(vm, ch, view.sensors[ch], color)
+        ChannelFilterSettings(vm, ch, color)
         SwitchRow("Drag at the left edge moves this channel", view.selectedChannel == ch) { if (it) vm.updateView { v -> v.copy(selectedChannel = ch) } }
     }
 }
@@ -655,7 +660,8 @@ private fun DecodePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Uni
     val processing by vm.processing.collectAsState()
     val cfg = processing.decoder
     Panel("Protocol decoder (on the phone)", onClose) {
-        val kinds = listOf("Off", "UART", "I²C", "SPI", "CAN", "LIN", "1-Wire", "IR (NEC)")
+        val kinds = listOf("Off", "UART", "I²C", "SPI", "CAN", "LIN", "1-Wire", "IR (NEC)", "More…")
+        var more by rememberSaveable { mutableStateOf(false) }
         val current = when (cfg) {
             is DecoderConfig.Uart -> "UART"
             is DecoderConfig.I2c -> "I²C"
@@ -664,10 +670,12 @@ private fun DecodePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Uni
             is DecoderConfig.Lin -> "LIN"
             is DecoderConfig.OneWire -> "1-Wire"
             is DecoderConfig.NecIr -> "IR (NEC)"
+            is DecoderConfig.Custom -> "More…"
             null -> "Off"
         }
-        ChoiceRow(null, kinds, current, { it }, Palette.ok) { k ->
-            vm.updateProcessing {
+        ChoiceRow(null, kinds, if (more) "More…" else current, { it }, Palette.ok) { k ->
+            more = k == "More…" && !more
+            if (k != "More…") vm.updateProcessing {
                 it.copy(
                     decoder = when (k) {
                         "UART" -> DecoderConfig.Uart()
@@ -682,7 +690,11 @@ private fun DecodePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Uni
                 )
             }
         }
-        when (cfg) {
+        if (more || cfg is DecoderConfig.Custom) ProtocolPicker(vm, (cfg as? DecoderConfig.Custom)?.protocol)
+        val connection by vm.connection.collectAsState()
+        val demo = (connection as? Connection.Connected)?.demo == true
+        if (!more || cfg is DecoderConfig.Custom) when (cfg) {
+            is DecoderConfig.Custom -> ProtocolSettings(vm, cfg, p, demo)
             is DecoderConfig.Uart -> {
                 ChoiceRow("Channel", listOf(1, 2), cfg.channel, { "CH$it" }, Palette.channel(cfg.channel)) { c -> vm.updateProcessing { it.copy(decoder = cfg.copy(channel = c)) } }
                 SwitchRow("Detect the baud rate" + (p?.decodedBaud?.let { " (${it.toInt()})" } ?: ""), cfg.autoBaud) { a -> vm.updateProcessing { it.copy(decoder = cfg.copy(autoBaud = a)) } }
@@ -754,8 +766,7 @@ private fun DecodePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Uni
             }
             null -> Unit
         }
-        val connection by vm.connection.collectAsState()
-        if ((connection as? Connection.Connected)?.demo == true) {
+        if (demo && !more && cfg !is DecoderConfig.Custom) {
             // The demo can put a bus on CH2, with the scope set up to catch one message.
             var sig by rememberSaveable { mutableStateOf("PWM") }
             ChoiceRow("Demo CH2", listOf("PWM", "UART", "CAN", "LIN"), sig, { it }, Palette.channel(2)) { k ->
@@ -785,15 +796,7 @@ private fun DecodePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Uni
                 }
             }
         }
-        val items = p?.decoded.orEmpty()
-        if (items.isNotEmpty()) {
-            SectionTitle("${items.size} items in this frame")
-            val data = items.filter { it.kind == org.openosc.core.dsp.DecodedKind.DATA }
-            val ascii = data.joinToString("") { d -> if (d.value in 32..126) d.value.toChar().toString() else "·" }
-            val hex = items.joinToString(" ") { it.label(hex = true) }
-            if (ascii.isNotBlank()) Text("Text: $ascii", color = Palette.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-            Text(hex.take(1200), color = Palette.textDim, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-        }
+        if (cfg != null) DecodedItems(vm, p?.decoded.orEmpty(), p?.decodeNote, can = cfg is DecoderConfig.Can)
     }
 }
 
@@ -810,7 +813,7 @@ private fun CursorPanel(vm: AppViewModel, onClose: () -> Unit) {
             }
         }, Palette.cursor) { m -> vm.updateView { it.copy(cursors = m) } }
         ChoiceRow("Voltage cursors on", listOf(1, 2, MATH_CHANNEL), view.cursorChannel, { chName(it) }, Palette.cursor) { c -> vm.updateView { it.copy(cursorChannel = c) } }
-        Text("Drag a cursor line on the plot. Readouts show absolute values, the difference and 1/Δt.", color = Palette.textDim, fontSize = 12.sp)
+        Text("Drag a cursor line on the plot. Readouts show absolute values, the difference and 1/Δt. The time cursors follow the traces: a dot marks each crossing, with the change between them.", color = Palette.textDim, fontSize = 12.sp)
     }
 }
 
@@ -924,7 +927,7 @@ private fun MeasurePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Un
             SectionTitle(chName(ch))
             FlowRow {
                 for (m in Measurement.entries) {
-                    Text("${m.label} ${Units.format(set[m], m.unit, 4)}   ", color = Palette.channel(ch), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                    Text("${m.label} ${view.measured(ch, m, set[m])}   ", color = Palette.channel(ch), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                 }
             }
         }

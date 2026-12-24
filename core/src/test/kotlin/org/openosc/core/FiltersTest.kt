@@ -58,4 +58,37 @@ class FiltersTest {
         assertEquals(0.1 / sqrt(2.0), rms(h), 0.01)
         assertNull(Filters.zeroPhase(x, dt, 60000.0, MathOperation.LOWPASS))
     }
+
+    @Test
+    fun aChannelsOwnFilterReachesTheMathAndLeavesTheOtherAlone() {
+        fun trace(ch: Int, v: FloatArray) = org.openosc.core.model.Trace(ch, org.openosc.core.model.Preamble(0, 0, v.size, 1, dt, 0.0, 0.0, 1.0, 0.0, 0.0), v, null)
+        val hum = FloatArray(20000) { i -> (sin(2 * PI * 100 * i * dt) + 0.5 * sin(2 * PI * 10000 * i * dt)).toFloat() }
+        val frame = org.openosc.core.model.Frame(1, listOf(trace(1, hum), trace(2, hum)))
+        val o = org.openosc.core.analysis.ProcessingOptions(
+            measure = false, math = MathOperation.SUB,
+            channelFilters = mapOf(1 to org.openosc.core.analysis.ChannelFilter(MathOperation.LOWPASS, 1000.0)),
+        )
+        val p = org.openosc.core.analysis.FrameProcessor().process(frame, o)
+        assertEquals(1 / sqrt(2.0), rms(p.traces[1]!!.min), 0.01)
+        assertEquals(sqrt(0.5 + 0.125), rms(p.traces[2]!!.min), 0.01)
+        // CH1 − CH2 is what the filter took out.
+        assertEquals(0.5 / sqrt(2.0), rms(p.traces[org.openosc.core.analysis.MATH_CHANNEL]!!.min), 0.01)
+    }
+
+    @Test
+    fun measurementsOfAFilteredTraceLeaveOutItsEnds() {
+        // Five periods of a sine at the corner, starting anywhere: the two passes halve it.
+        for (step in 0 until 16) {
+            val x = FloatArray(5000) { i -> sin(2 * PI * (i / 1000.0 + step / 16.0)).toFloat() }
+            val y = Filters.zeroPhase(x, 1e-6, 1000.0, MathOperation.LOWPASS)!!
+            assertTrue(y.max() < 1f && y.min() > -1f, "never beyond the signal itself: phase $step/16, ${y.min()}..${y.max()}")
+            val pre = org.openosc.core.model.Preamble(0, 0, x.size, 1, 1e-6, 0.0, 0.0, 1.0, 0.0, 0.0)
+            val p = org.openosc.core.analysis.FrameProcessor().process(
+                org.openosc.core.model.Frame(1, listOf(org.openosc.core.model.Trace(1, pre, x, null))),
+                org.openosc.core.analysis.ProcessingOptions(channelFilters = mapOf(1 to org.openosc.core.analysis.ChannelFilter(MathOperation.LOWPASS, 1000.0))),
+            )
+            assertEquals(1.0, p.measurements[1]!![org.openosc.core.dsp.Measurement.VPP]!!, 0.02, "phase $step/16")
+            assertEquals(5000, p.traces[1]!!.count)
+        }
+    }
 }

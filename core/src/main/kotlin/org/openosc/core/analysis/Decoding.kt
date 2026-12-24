@@ -1,7 +1,6 @@
 package org.openosc.core.analysis
 
 import org.openosc.core.dsp.Analysis
-import org.openosc.core.dsp.DecodedItem
 import kotlin.math.abs
 
 object Decoding {
@@ -58,58 +57,59 @@ object Decoding {
         return 1.0 / (bitSamples * dt)
     }
 
-    fun run(cfg: DecoderConfig, traces: Map<Int, DisplayTrace>): Pair<List<DecodedItem>, Double?> {
+    fun run(cfg: DecoderConfig, traces: Map<Int, DisplayTrace>): DecodeResult {
         when (cfg) {
             is DecoderConfig.Uart -> {
-                val t = traces[cfg.channel] ?: return emptyList<DecodedItem>() to null
+                val t = traces[cfg.channel] ?: return DecodeResult(emptyList())
                 val v = t.samples()
                 val thr = cfg.threshold ?: Analysis.midLevel(v)
                 val baud = if (cfg.autoBaud) estimateBaud(v, t.dt, thr) ?: cfg.baud else cfg.baud
                 val items = Analysis.decodeUart(v, t.t0, t.dt, thr, baud, cfg.dataBits, cfg.parity, cfg.stopBits, cfg.invert) ?: emptyList()
-                return items to baud
+                return DecodeResult(items, baud, Protocols.tooCoarse(1 / baud, t.dt))
             }
             is DecoderConfig.I2c -> {
-                val c = traces[cfg.sclChannel] ?: return emptyList<DecodedItem>() to null
-                val d = traces[cfg.sdaChannel] ?: return emptyList<DecodedItem>() to null
+                val c = traces[cfg.sclChannel] ?: return DecodeResult(emptyList())
+                val d = traces[cfg.sdaChannel] ?: return DecodeResult(emptyList())
                 val cv = c.samples()
                 val dv = d.samples()
                 val items = Analysis.decodeI2c(cv, dv, c.t0, c.dt, cfg.threshold ?: Analysis.midLevel(cv), cfg.threshold ?: Analysis.midLevel(dv))
-                return (items ?: emptyList()) to null
+                return DecodeResult(items ?: emptyList())
             }
             is DecoderConfig.OneWire -> {
-                val t = traces[cfg.channel] ?: return emptyList<DecodedItem>() to null
+                val t = traces[cfg.channel] ?: return DecodeResult(emptyList())
                 val v = t.samples()
-                return SoftDecoders.decodeOneWire(v, t.t0, t.dt, cfg.threshold ?: Analysis.midLevel(v)) to null
+                return DecodeResult(SoftDecoders.decodeOneWire(v, t.t0, t.dt, cfg.threshold ?: Analysis.midLevel(v)))
             }
             is DecoderConfig.NecIr -> {
-                val t = traces[cfg.channel] ?: return emptyList<DecodedItem>() to null
+                val t = traces[cfg.channel] ?: return DecodeResult(emptyList())
                 val v = t.samples()
-                return SoftDecoders.decodeNec(v, t.t0, t.dt, cfg.threshold ?: Analysis.midLevel(v), cfg.activeLow) to null
+                return DecodeResult(SoftDecoders.decodeNec(v, t.t0, t.dt, cfg.threshold ?: Analysis.midLevel(v), cfg.activeLow))
             }
             is DecoderConfig.Can -> {
-                val t = traces[cfg.channel] ?: return emptyList<DecodedItem>() to null
+                val t = traces[cfg.channel] ?: return DecodeResult(emptyList())
                 val v = t.samples()
                 val thr = cfg.threshold ?: Analysis.midLevel(v)
                 val rate = if (cfg.autoRate) rawBitRate(v, t.dt, thr)?.let { BusDecoders.snap(it, BusDecoders.canRates) } ?: cfg.bitRate else cfg.bitRate
-                return BusDecoders.decodeCan(v, t.t0, t.dt, thr, rate, cfg.dominantHigh) to rate
+                return DecodeResult(BusDecoders.decodeCan(v, t.t0, t.dt, thr, rate, cfg.dominantHigh), rate, Protocols.tooCoarse(1 / rate, t.dt))
             }
             is DecoderConfig.Lin -> {
-                val t = traces[cfg.channel] ?: return emptyList<DecodedItem>() to null
+                val t = traces[cfg.channel] ?: return DecodeResult(emptyList())
                 val v = t.samples()
                 val thr = cfg.threshold ?: Analysis.midLevel(v)
                 val baud = if (cfg.autoBaud) rawBitRate(v, t.dt, thr)?.let { BusDecoders.snap(it, BusDecoders.linRates) } ?: cfg.baud else cfg.baud
-                return BusDecoders.decodeLin(v, t.t0, t.dt, thr, baud) to baud
+                return DecodeResult(BusDecoders.decodeLin(v, t.t0, t.dt, thr, baud), baud, Protocols.tooCoarse(1 / baud, t.dt))
             }
+            is DecoderConfig.Custom -> return Protocols.run(cfg, traces)
             is DecoderConfig.Spi -> {
-                val c = traces[cfg.sckChannel] ?: return emptyList<DecodedItem>() to null
-                val d = traces[cfg.dataChannel] ?: return emptyList<DecodedItem>() to null
+                val c = traces[cfg.sckChannel] ?: return DecodeResult(emptyList())
+                val d = traces[cfg.dataChannel] ?: return DecodeResult(emptyList())
                 val cv = c.samples()
                 val dv = d.samples()
                 val items = Analysis.decodeSpi(
                     cv, dv, c.t0, c.dt, cfg.threshold ?: Analysis.midLevel(cv), cfg.threshold ?: Analysis.midLevel(dv),
                     cfg.cpol, cfg.cpha, cfg.bits, cfg.msbFirst,
                 )
-                return (items ?: emptyList()) to null
+                return DecodeResult(items ?: emptyList())
             }
         }
     }
