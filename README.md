@@ -18,6 +18,8 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Up to 64K points per channel; when stopped the whole record is fetched and you zoom
   and pan through it on the phone, with an overview strip of the record.
 - sin(x)/x reconstruction, persistence, averaging, a reference waveform (REF).
+- High definition with firmware 0.24 and later: every point is the mean of all samples behind
+  it, for less noise and finer steps than 8 bits.
 - Equivalent-time sampling for repetitive signals: frames that trigger at different
   fractions of a sample are aligned on the interpolated trigger crossing and merged into a
   grid 4–16× finer, so fast edges get more detail than the ADC rate gives.
@@ -36,6 +38,14 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   removed and the CRC and ACK checked; probe CAN-H, CAN-L, a transceiver's RX pin, or both
   wires for the differential signal (CH1 − CH2). LIN with break, sync, the identifier's
   parity and the classic or enhanced checksum.
+  A CAN database (.dbc) turns the frames into named values with units.
+- 21 more protocols, each as readable text with its checksum tested: Modbus RTU, DMX512, MIDI,
+  NMEA 0183, K-Line/KWP2000, PROFIBUS-DP, M-Bus, S.BUS, CRSF/ELRS, DShot, SMBus with PEC,
+  WS2812 LEDs, SENT, SWD, PS/2, Wiegand, rotary encoders, DALI, DCC (model railways), RC-5 and
+  RC-6 remotes. Decoded frames export as CSV, and the app says when the time base is too
+  coarse for the bits. The demo sends one of each.
+- A low-pass, high-pass or notch filter on each channel itself, and channels in amps (or any
+  unit) with a current clamp or another sensor. Cursors mark where they cross the traces.
 - Trigger types: edge, pulse width, runt, rise/fall time and video (PAL/NTSC, field or line).
 - Search and navigate a stopped record: every rising or falling edge, positive or negative
   pulse, runt or gap, optionally wider or narrower than a limit, with the min, mean and max
@@ -71,7 +81,7 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Made for tablets, foldables and split screen too: on a wide window the tabs move to the side
   and a front panel stays beside the trace, with V/div and position of both channels, the
   trigger and the generator; the other screens use two or three columns. A phone on its side
-  gives its whole width to the trace.
+  gives its whole width to the trace. The controls go on the left if you prefer.
 - Keyboard and mouse on a tablet or Chromebook: Space runs or stops, S single, + and − the
   time base, 1 and 2 with Page Up/Down the V/div, Ctrl+1 to 5 the tabs; the wheel zooms
   under the pointer.
@@ -185,7 +195,8 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   output level presets (ZT703S), duty, output.
 - Arbitrary waveforms: a library (harmonics, sinc, ECG-like heartbeat, damped sine, staircase,
   noise, …), drawing one period with a finger, or taking a period of what the scope shows
-  and playing it back on the generator.
+  and playing it back on the generator. It also sends a serial message over and over, to test
+  a UART receiver.
 - Component tester: the generator drives the part through a sense resistor, both channels
   watch it, and the phone draws the V–I curve and names the part with its value (resistor,
   capacitor with series R, coil, diode or LED with its forward voltage).

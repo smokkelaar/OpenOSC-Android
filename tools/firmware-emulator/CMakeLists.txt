@@ -23,7 +23,7 @@ string(STRIP "${FIRMWARE_VERSION}" FIRMWARE_VERSION)
 file(GLOB SCPI_SOURCES "${OPENOSC_FIRMWARE}/src/scpi/*.cpp")
 set(FIRMWARE_SOURCES
   ${SCPI_SOURCES}
-  src/data/decimal.cpp src/data/units.cpp src/decode/settings.cpp
+  src/data/decimal.cpp src/data/fixed_decimal.cpp src/data/units.cpp src/decode/settings.cpp
   src/measurement/dmm/function.cpp src/measurement/dmm/ranges.cpp src/measurement/dmm/thermocouple.cpp
   src/measurement/dmm/decoder.cpp src/measurement/dmm/packet.cpp
   src/generator/waveform.cpp src/generator/module_wave.cpp src/generator/frame_codec.cpp src/ui/scope/screen_readouts.cpp

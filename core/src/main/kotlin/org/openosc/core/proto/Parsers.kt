@@ -53,7 +53,7 @@ object Parsers {
         }
         val traces = ArrayList<Trace>(nch)
         for ((ch, pre) in headers) {
-            val bpp = if (pre.isPeak) 2 else 1
+            val bpp = pre.bytesPerPoint
             val need = pre.points * bpp
             if (pos + need > data.size) return null
             val yo = (pre.yorg + pre.yref).toFloat()
@@ -61,18 +61,27 @@ object Parsers {
             val n = pre.points
             val min = FloatArray(n)
             var max: FloatArray? = null
-            if (bpp == 2) {
+            var mean: FloatArray? = null
+            if (pre.isPeak) {
                 val mx = FloatArray(n)
                 for (i in 0 until n) {
-                    min[i] = ((data[pos + 2 * i].toInt() and 0xFF) - yo) * yi
-                    mx[i] = ((data[pos + 2 * i + 1].toInt() and 0xFF) - yo) * yi
+                    min[i] = ((data[pos + bpp * i].toInt() and 0xFF) - yo) * yi
+                    mx[i] = ((data[pos + bpp * i + 1].toInt() and 0xFF) - yo) * yi
                 }
                 max = mx
+                if (pre.type == 2) {
+                    // Signed little-endian codes × 256, where the bytes have 128 added.
+                    mean = FloatArray(n) { i ->
+                        val at = pos + bpp * i + 2
+                        val code = (data[at].toInt() and 0xFF) or (data[at + 1].toInt() shl 8)
+                        (code / 256f + 128f - yo) * yi
+                    }
+                }
             } else {
                 for (i in 0 until n) min[i] = ((data[pos + i].toInt() and 0xFF) - yo) * yi
             }
             pos += need
-            traces += Trace(ch, pre, min, max)
+            traces += Trace(ch, pre, min, max, mean)
         }
         return Frame(seq, traces, kind)
     }

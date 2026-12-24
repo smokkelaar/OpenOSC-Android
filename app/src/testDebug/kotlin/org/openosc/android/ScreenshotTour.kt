@@ -358,6 +358,59 @@ class ScreenshotTour {
     }
 
     @Test
+    fun b3_channel() {
+        connectDemo()
+        // CH1 on a 10 mV/A clamp behind a low-pass, with the cursors on the traces.
+        vm.updateView { it.copy(cursors = CursorMode.TIME) }
+        compose.onNodeWithText("CH1 1.0 V").performScrollTo().performClick()
+        compose.onNodeWithText("10 mV/A").performScrollTo().performClick()
+        compose.onNodeWithText("Low-pass").performScrollTo().performClick()
+        settle(1500)
+        org.junit.Assert.assertEquals("100 A", vm.view.value.quantity(1, 1.0))
+        shot("09-scope-clamp")
+        // A 1 kHz sine at the filter's corner: two passes take off 6 dB.
+        val vpp = vm.processed.value!!.measurements[1]!![Measurement.VPP]!!
+        org.junit.Assert.assertEquals(1.0, vpp, 0.15)
+        vm.updateProcessing { it.copy(channelFilters = emptyMap()) }
+        vm.updateView { it.copy(cursors = CursorMode.OFF, sensors = emptyMap()) }
+        // High definition: the trace becomes one line of means.
+        compose.onNodeWithText("Display").performScrollTo().performClick()
+        vm.updateView { it.copy(hd = true, resolution = 1024) }
+        waitFor(8000, "a frame of means") { vm.processed.value?.traces?.get(1)?.max == null && vm.processed.value?.source?.traces?.all { it.mean != null } == true }
+        compose.onNodeWithText("High definition", substring = true).performScrollTo()
+        shot("09-scope-hd")
+        vm.updateView { it.copy(hd = false, resolution = 4096) }
+    }
+
+    @Test
+    fun b2_protocols() {
+        connectDemo()
+        compose.onNodeWithText("Decode").performScrollTo().performClick()
+        compose.onNodeWithText("More…").performScrollTo().performClick()
+        settle(600)
+        shot("08-scope-protocols")
+        for ((name, text) in listOf("Modbus RTU" to "Unit 17", "SWD" to "read IDCODE")) {
+            compose.onNodeWithText(name).performScrollTo().performClick()
+            compose.onNodeWithText("Send one on the demo").performScrollTo().performClick()
+            waitFor(8000, "$name on the demo") { vm.processed.value?.decoded?.any { it.note == text } == true }
+            settle(1200)
+            compose.onNodeWithText("Export CSV").performScrollTo()
+            shot("08-scope-protocol-" + name.take(3).lowercase())
+        }
+        // A CAN database names what is on the bus.
+        vm.loadDbc("BO_ 2024 Obd: 8 ECU\n SG_ Rpm : 31|16@0+ (0.25,0) [0|16383] \"rpm\" X\n".toByteArray())
+        compose.onNodeWithText("CAN").performScrollTo().performClick()
+        compose.onAllNodesWithText("CAN").onLast().performScrollTo().performClick()
+        waitFor(8000, "the named message") { compose.onAllNodesWithText("Obd: Rpm", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        settle(800)
+        compose.onNodeWithText("Remove .dbc").performScrollTo()
+        shot("08-scope-dbc")
+        vm.clearDbc()
+        vm.updateProcessing { it.copy(decoder = null) }
+        vm.engine.value?.command("DEMO:SIG2 PWM")
+    }
+
+    @Test
     fun c_meter() {
         connectDemo()
         tab("METER")
@@ -407,6 +460,12 @@ class ScreenshotTour {
         compose.onNodeWithText("Arbitrary waveform").performScrollTo()
         settle(500)
         shot("21-generator-arb")
+        compose.onNodeWithText("Serial message").performScrollTo().performClick()
+        settle(500)
+        compose.onNodeWithTag("serial-message").performScrollTo()
+        shot("21-generator-serial")
+        compose.onNodeWithText("Load and play").performScrollTo().performClick()
+        waitFor(8000, "the message to play") { compose.onAllNodesWithText("Playing", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Component tester").performScrollTo()
         compose.onNodeWithText("Set up and start").performScrollTo().performClick()
         settle(4000)

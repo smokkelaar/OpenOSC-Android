@@ -52,6 +52,9 @@ enum class DecodedKind {
 
     /** CAN and LIN: frame identifier, data length, CRC or checksum, acknowledge, bus error, LIN sync. */
     ID, LENGTH, CHECKSUM, ACK, ERROR, SYNC,
+
+    /** A field in words; [DecodedItem.note] has them. */
+    TEXT,
 }
 
 data class DecodedItem(
@@ -77,10 +80,11 @@ data class DecodedItem(
             else -> "ID %03X".format(value)
         } + if (read) " RTR" else ""
         DecodedKind.LENGTH -> "DLC $value"
-        DecodedKind.CHECKSUM -> if (note == "CRC") "CRC %04X".format(value) else "CHK %02X".format(value)
+        DecodedKind.CHECKSUM -> if (note == "CRC") "CRC %04X".format(value) else if (note == "PEC") "PEC %02X".format(value) else "CHK %02X".format(value)
         DecodedKind.ACK -> if (nack) "no ACK" else "ACK"
         DecodedKind.ERROR -> note ?: "ERR"
         DecodedKind.SYNC -> "SYNC"
+        DecodedKind.TEXT -> note ?: ""
         DecodedKind.STOP -> "P"
         DecodedKind.RESTART -> "Sr"
         DecodedKind.ADDRESS -> "@" + "%02X".format(value) + if (read) " R" else " W"

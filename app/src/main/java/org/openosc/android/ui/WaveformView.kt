@@ -25,6 +25,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalDensity
 import org.openosc.android.CursorMode
+import org.openosc.android.quantity
 import org.openosc.android.ReferenceTrace
 import org.openosc.android.ViewOptions
 import org.openosc.core.analysis.DisplayTrace
@@ -379,7 +380,13 @@ fun WaveformView(
                         label = label.substringAfterLast(' ')
                         tw = textPaint.measureText(label)
                     }
-                    if (r - l > tw + 4 * density) {
+                    // Words that do not fit keep what tells most: the number at the end, else the start.
+                    if (r - l <= tw + 4 * density && d.kind == DecodedKind.TEXT) {
+                        val end = label.substringAfterLast(' ')
+                        label = if (end.any { it.isDigit() }) end else label.take(textPaint.breakText(label, true, r - l - 5 * density, null))
+                        tw = textPaint.measureText(label)
+                    }
+                    if (label.isNotEmpty() && r - l > tw + 4 * density) {
                         textPaint.color = color.toArgb()
                         nc.drawText(label, (l + r) / 2 - tw / 2, top + laneH - 5 * density, textPaint)
                     }
@@ -406,7 +413,9 @@ fun WaveformView(
                     for ((ch, t) in traces) {
                         val a = valueAt(t, t1)
                         val b = valueAt(t, t2)
-                        if (a != null || b != null) lines += "${chName(ch)} ${Units.format(a, "V")} → ${Units.format(b, "V")}"
+                        if (a != null || b != null) lines += "${chName(ch)} ${view.quantity(ch, a)} → ${view.quantity(ch, b)}" + if (a != null && b != null) "  Δ ${view.quantity(ch, b - a)}" else ""
+                        fillPaint.color = Palette.channel(ch).toArgb()
+                        for ((v, x) in listOf(a to x1, b to x2)) if (v != null) nc.drawCircle(x, yOf(ch, v).coerceIn(0f, h), 4 * density, fillPaint)
                     }
                 }
                 if (view.cursors == CursorMode.VOLTAGE || view.cursors == CursorMode.BOTH) {
@@ -417,7 +426,7 @@ fun WaveformView(
                     val ch = view.cursorChannel
                     val v1 = map.volts(ch, (h / 2 - y1) / (h / 8.0))
                     val v2 = map.volts(ch, (h / 2 - y2) / (h / 8.0))
-                    lines += "${chName(ch)} V1 ${Units.format(v1, "V")}  V2 ${Units.format(v2, "V")}  ΔV ${Units.format(v1 - v2, "V")}"
+                    lines += "${chName(ch)} V1 ${view.quantity(ch, v1)}  V2 ${view.quantity(ch, v2)}  ΔV ${view.quantity(ch, v1 - v2)}"
                 }
                 gridPaint.pathEffect = null
                 gridPaint.strokeWidth = 1f

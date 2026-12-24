@@ -91,6 +91,12 @@ data class ViewOptions(
     val reference: Boolean = false,
     /** XY mode: CH1 horizontal, CH2 vertical. */
     val xy: Boolean = false,
+    /** Channels on a current clamp or another sensor, shown in its unit. */
+    val sensors: Map<Int, ChannelSensor> = emptyMap(),
+    /** The controls beside the trace on the left, on a wide window. */
+    val controlsLeft: Boolean = false,
+    /** Points as the mean of all samples behind them, where the meter can send it. */
+    val hd: Boolean = false,
 )
 
 /** A keyboard shortcut for the system's list of shortcuts (Meta + /). */
@@ -195,6 +201,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 fahrenheit = prefs.getBoolean("fahrenheit", false),
             )
         }
+    }
+
+    private val dbcFile = java.io.File(app.filesDir, "can.dbc")
+
+    /** The CAN database that names the decoded messages, kept for the next time. */
+    val dbc = MutableStateFlow<org.openosc.core.analysis.Dbc?>(null)
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (dbcFile.exists()) dbc.value = org.openosc.core.analysis.Dbc.parse(dbcFile.readText())
+            } catch (_: java.io.IOException) {
+                // Unreadable: decoding goes on without names.
+            }
+        }
+    }
+
+    /** Takes a .dbc file; returns what to tell the user. */
+    fun loadDbc(bytes: ByteArray): String {
+        // The format has no encoding of its own; its tools write Latin-1 (for the ° in a unit).
+        val d = org.openosc.core.analysis.Dbc.parse(String(bytes, Charsets.ISO_8859_1))
+        if (d.messages.isEmpty()) return "No CAN messages in this file"
+        dbc.value = d
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                dbcFile.writeText(String(bytes, Charsets.ISO_8859_1))
+            } catch (e: java.io.IOException) {
+                appendLog("! CAN database not kept: ${e.message}")
+            }
+        }
+        return "Read ${d.messages.size} messages"
+    }
+
+    fun clearDbc() {
+        dbc.value = null
+        viewModelScope.launch(Dispatchers.IO) { dbcFile.delete() }
     }
 
     /** The multimeter's unit conversion, kept for the next time. */
@@ -580,6 +622,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 scope.launch { session.errors.collect { appendLog("! $it") } }
                 val engine = ScopeEngine(session, scope)
                 engine.pointsCap = view.value.resolution
+                engine.hd = view.value.hd
                 if (transport is BleTransport) {
                     // Bluetooth LE moves a few kB/s: small frames, a modest record fetch, no overview.
                     engine.pointsCap = 512
@@ -680,6 +723,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (_session.value?.description?.startsWith("Bluetooth") != true) _engine.value?.pointsCap = v.resolution
             prefs.edit().putInt("resolution", v.resolution).apply()
         }
+        if (v.hd != old.hd) _engine.value?.hd = v.hd
         if (v.sinc != old.sinc) prefs.edit().putBoolean("sinc", v.sinc).apply()
         saveView(v)
     }
@@ -723,7 +767,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             showMeasurements = prefs.getBoolean("showMeasurements", d.showMeasurements),
             showOverview = prefs.getBoolean("showOverview", d.showOverview),
             showInsight = prefs.getBoolean("showInsight", d.showInsight),
+            controlsLeft = prefs.getBoolean("controlsLeft", d.controlsLeft),
+            hd = prefs.getBoolean("hd", d.hd),
             meterOverlay = prefs.getBoolean("meterOverlay", d.meterOverlay),
+            sensors = (1..2).mapNotNull { ch -> ChannelSensor.decode(prefs.getString("sensor$ch", null))?.let { ch to it } }.toMap(),
         )
     }
 
@@ -734,7 +781,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             .putBoolean("showMeasurements", v.showMeasurements)
             .putBoolean("showOverview", v.showOverview)
             .putBoolean("showInsight", v.showInsight)
+            .putBoolean("controlsLeft", v.controlsLeft)
+            .putBoolean("hd", v.hd)
             .putBoolean("meterOverlay", v.meterOverlay)
+            .putString("sensor1", v.sensors[1]?.encode())
+            .putString("sensor2", v.sensors[2]?.encode())
             .apply()
     }
 
