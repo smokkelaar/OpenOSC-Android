@@ -3,6 +3,7 @@ package org.openosc.android
 import android.app.Application
 import android.content.Context
 import android.hardware.usb.UsbManager
+import android.view.KeyEvent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -92,6 +93,30 @@ data class ViewOptions(
     val xy: Boolean = false,
     /** Channels on a current clamp or another sensor, shown in its unit. */
     val sensors: Map<Int, ChannelSensor> = emptyMap(),
+)
+
+/** A keyboard shortcut for the system's list of shortcuts (Meta + /). */
+class Shortcut(val label: String, val key: Int, val ctrl: Boolean = false)
+
+val KEYBOARD_SHORTCUTS: Map<String, List<Shortcut>> = linkedMapOf(
+    "Scope" to listOf(
+        Shortcut("Run or stop", KeyEvent.KEYCODE_SPACE),
+        Shortcut("Single", KeyEvent.KEYCODE_S),
+        Shortcut("Auto setup", KeyEvent.KEYCODE_A),
+        Shortcut("Force a trigger", KeyEvent.KEYCODE_F),
+        Shortcut("Faster time base", KeyEvent.KEYCODE_EQUALS),
+        Shortcut("Slower time base", KeyEvent.KEYCODE_MINUS),
+        Shortcut("Select channel 1", KeyEvent.KEYCODE_1),
+        Shortcut("Select channel 2", KeyEvent.KEYCODE_2),
+        Shortcut("More V/div on the selected channel", KeyEvent.KEYCODE_PAGE_UP),
+        Shortcut("Less V/div on the selected channel", KeyEvent.KEYCODE_PAGE_DOWN),
+    ),
+    "Multimeter" to listOf(
+        Shortcut("Hold", KeyEvent.KEYCODE_H),
+        Shortcut("Relative", KeyEvent.KEYCODE_R),
+        Shortcut("Capture the reading", KeyEvent.KEYCODE_C),
+    ),
+    "Tabs" to listOf("Scope", "Meter", "Generator", "Bode", "Tools").mapIndexed { i, name -> Shortcut(name, KeyEvent.KEYCODE_1 + i, ctrl = true) },
 )
 
 data class MaskOptions(
@@ -908,6 +933,51 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             "TOOLS" -> {
                 val run = _testRun.value?.run?.takeIf { !it.done } ?: return false
                 if (run.current?.kind == StepKind.CHECK) testAnswer(up) else if (up) testSkip() else testBack()
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    /** Tabs asked for with a keyboard shortcut, by name. */
+    val tabRequests = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
+
+    /**
+     * A key of a real keyboard that no text field or button took. Returns false for a key
+     * without a meaning on the current tab. The list for the user is [KEYBOARD_SHORTCUTS].
+     */
+    fun onKeyboard(code: Int, ctrl: Boolean): Boolean {
+        if (connection.value !is Connection.Connected || pip.value) return false
+        if (ctrl) {
+            val tab = listOf("SCOPE", "METER", "GENERATOR", "BODE", "TOOLS").getOrNull(code - KeyEvent.KEYCODE_1) ?: return false
+            return tabRequests.tryEmit(tab)
+        }
+        val e = _engine.value ?: return false
+        when (activeTab.value) {
+            "SCOPE" -> when (code) {
+                KeyEvent.KEYCODE_SPACE -> if (e.status.value?.stopped == true) e.run() else e.stopAcquisition()
+                KeyEvent.KEYCODE_S -> e.single()
+                KeyEvent.KEYCODE_A -> e.autoSetup()
+                KeyEvent.KEYCODE_F -> e.forceTrigger()
+                KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_NUMPAD_ADD -> e.stepTimeScale(-1)
+                KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> e.stepTimeScale(+1)
+                KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_2 -> {
+                    val ch = code - KeyEvent.KEYCODE_0
+                    updateView { it.copy(selectedChannel = ch) }
+                    if (e.settings.value?.channel(ch)?.enabled == false) e.setChannelEnabled(ch, true)
+                }
+                KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN -> {
+                    val ch = view.value.selectedChannel
+                    if (ch !in 1..2) return false
+                    e.stepChannelScale(ch, if (code == KeyEvent.KEYCODE_PAGE_UP) +1 else -1)
+                }
+                else -> return false
+            }
+            "METER" -> when (code) {
+                KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_H -> assistant.toggleHold()
+                KeyEvent.KEYCODE_R -> assistant.toggleRelative()
+                KeyEvent.KEYCODE_C -> assistant.captureNow()
+                else -> return false
             }
             else -> return false
         }

@@ -3,21 +3,17 @@
 package org.openosc.android.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -66,7 +62,7 @@ fun GeneratorScreen(vm: AppViewModel) {
     val hasAmplitude = volts ?: !model.contains("703")
     val refused by g.message.collectAsState()
 
-    Column(Modifier.fillMaxSize().background(Palette.background).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val mainPane: @Composable () -> Unit = {
         ScreenHeader("Signal generator", vm)
 
         Row(
@@ -127,12 +123,18 @@ fun GeneratorScreen(vm: AppViewModel) {
             Stepper("Duty cycle", "%.0f %%".format(duty), onMinus = { g.setDuty((duty - 5).coerceAtLeast(1.0)) }, onPlus = { g.setDuty((duty + 5).coerceAtMost(99.0)) })
         }
 
+    }
+
+    val waveformPane: @Composable () -> Unit = {
         SectionTitle("Arbitrary waveform")
         ArbEditor(vm, g, model)
 
         SectionTitle("Component tester")
         ComponentTester(vm, g)
 
+    }
+
+    val sweepPane: @Composable () -> Unit = {
         SectionTitle("Servo and ESC tester")
         ServoTesterSection(vm, g)
 
@@ -164,6 +166,8 @@ fun GeneratorScreen(vm: AppViewModel) {
             if (a == null || b == null) Text("Enter both frequencies, for example 20 and 20k.", color = Palette.warn, fontSize = 12.sp)
         }
     }
+
+    AdaptivePanes(listOf(mainPane, waveformPane, sweepPane), modifier = Modifier.background(Palette.background))
 }
 
 /**

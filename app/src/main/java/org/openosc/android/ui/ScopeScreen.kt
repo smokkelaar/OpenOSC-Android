@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,16 +37,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -125,7 +131,8 @@ fun ScopeScreen(vm: AppViewModel) {
                 val plot = plotLayer.toImageBitmap().asAndroidBitmap()
                 val stampText = java.text.DateFormat.getDateTimeInstance().format(java.util.Date())
                 val check = vm.lastCheck.value
-                val lines = org.openosc.core.analysis.Report.lines(processed, settings, view.measurements, stampText, e.info.value?.model) +
+                val shown = vm.frozen.value ?: vm.processed.value
+                val lines = org.openosc.core.analysis.Report.lines(shown, settings, view.measurements, stampText, e.info.value?.model) +
                     // A guided check's verdict documents the picture too (a repair record).
                     (check?.let { (title, r) -> listOf("$title: ${r.summary}") + r.lines.map { "  ${it.label}  ${it.value}" } } ?: emptyList())
                 val out = java.io.ByteArrayOutputStream()
@@ -168,17 +175,24 @@ fun ScopeScreen(vm: AppViewModel) {
         Ladders.nearest(max(vpp / 6.0, 1e-3))
     } ?: 1.0
 
+    // The plot's gesture loops outlive many recompositions and may keep the first onGesture they
+    // got, so it reads these from state: after STOP a drag has to pan the record, not the trigger.
+    val stoppedNow by rememberUpdatedState(stopped)
+    val windowNow by rememberUpdatedState(window)
+    val mathAutoNow by rememberUpdatedState(mathAuto)
+
     fun onGesture(g: PlotGesture) {
+        val window = windowNow
         val cur = vm.engine.value?.settings?.value ?: return
         val span = window.second - window.first
         when (g) {
-            is PlotGesture.Pan -> if (stopped) {
+            is PlotGesture.Pan -> if (stoppedNow) {
                 val d = -g.dxFrac * span
                 vm.localWindow.value = (window.first + d) to (window.second + d)
             } else {
                 e.setTriggerPosition(cur.triggerPosition + g.dxFrac * 100.0)
             }
-            is PlotGesture.Zoom -> if (stopped) {
+            is PlotGesture.Zoom -> if (stoppedNow) {
                 val minSpan = 1e-9
                 val newSpan = (span / g.factor).coerceAtLeast(minSpan)
                 val anchor = window.first + g.centerFrac * span
@@ -197,7 +211,7 @@ fun ScopeScreen(vm: AppViewModel) {
             is PlotGesture.Offset -> {
                 val ch = view.selectedChannel
                 if (ch == MATH_CHANNEL) {
-                    val sc = if (view.mathScale > 0) view.mathScale else mathAuto
+                    val sc = if (view.mathScale > 0) view.mathScale else mathAutoNow
                     vm.updateView { it.copy(mathOffset = it.mathOffset + g.dyDiv * sc) }
                 } else {
                     val c = cur.channel(ch)
@@ -216,8 +230,80 @@ fun ScopeScreen(vm: AppViewModel) {
                     else -> it.copy(cursorV2 = g.frac)
                 }
             }
-            PlotGesture.DoubleTap -> if (stopped) vm.localWindow.value = null else e.setTriggerPosition(50.0)
+            is PlotGesture.Scale -> if (view.selectedChannel != MATH_CHANNEL) e.stepChannelScale(view.selectedChannel, g.dir)
+            PlotGesture.DoubleTap -> if (stoppedNow) vm.localWindow.value = null else e.setTriggerPosition(50.0)
             PlotGesture.End -> zoomAcc[0] = 1f
+        }
+    }
+
+    val win = LocalScreen.current
+    val short = win.short && win.landscape
+    val plotText = win.plotText
+
+    @Composable
+    fun Wave(waveModifier: Modifier, low: Boolean, values: Boolean) {
+        Box(
+            waveModifier.padding(4.dp).drawWithContent {
+                plotLayer.record { this@drawWithContent.drawContent() }
+                drawLayer(plotLayer)
+            },
+        ) {
+            if (view.xy) XyView(processed, s, Modifier.fillMaxSize()) else WaveformView(
+                processed = processed,
+                settings = s,
+                window = window,
+                view = view,
+                reference = reference,
+                mathAutoScale = mathAuto,
+                triggerState = st?.triggerState,
+                onGesture = ::onGesture,
+                modifier = Modifier.fillMaxSize().testTag("waveform"),
+                marks = searchMarks.first,
+                markSelected = searchMarks.second,
+            )
+            ChannelLegend(s, view, processing.math, mathAuto, window, low, Modifier.align(Alignment.TopEnd).padding(6.dp))
+            Column(Modifier.align(Alignment.BottomStart).padding(start = 22.dp, bottom = if (processed?.decoded?.isNotEmpty() == true) 24.dp else 4.dp)) {
+                if (view.showInsight && !low) processed?.insight?.let { ins ->
+                    Text(
+                        "${chName(ins.channel)}: ${ins.kind.label}" + (ins.details.firstOrNull()?.let { " · $it" } ?: ""),
+                        color = Palette.textDim,
+                        fontSize = 11.sp * plotText,
+                    )
+                }
+                if (view.showMeasurements && values) MeasurementBar(processed, view, low)
+            processed?.power?.let { pw ->
+                Text(
+                    "P ${Units.format(pw.real, "W", 4)}  S ${Units.format(pw.apparent, "VA", 4)}  PF ${"%.3f".format(pw.powerFactor)}",
+                    color = Palette.warn,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp * plotText,
+                )
+            }
+            }
+            if (view.meterOverlay && meter != null && meterView.reading != null) {
+                Text(
+                    "DMM ${meterView.text(5)}" + (meterView.tag?.let { " $it" } ?: ""),
+                    color = Palette.ok,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 16.sp * plotText,
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = 6.dp)
+                        .background(Palette.background.copy(alpha = 0.7f), RoundedCornerShape(6.dp)).padding(4.dp),
+                )
+            }
+        }
+    }
+
+    @Composable
+    fun Spectra(spectrumModifier: Modifier, waterfallModifier: Modifier) {
+        SpectrumView(
+            spectrum = processed?.spectrum,
+            harmonics = processed?.harmonics,
+            channel = processing.fftChannel,
+            logAxis = logAxis,
+            modifier = spectrumModifier.padding(horizontal = 4.dp),
+        )
+        if (waterfallOn) {
+            WaterfallView(waterfall, waterfallVersion, modifier = waterfallModifier.padding(horizontal = 4.dp).testTag("waterfall"))
         }
     }
 
@@ -249,68 +335,27 @@ fun ScopeScreen(vm: AppViewModel) {
                     modifier = Modifier.fillMaxWidth().height(26.dp).padding(horizontal = 4.dp),
                 )
             }
-            Box(
-                Modifier.weight(1f).fillMaxWidth().padding(4.dp).drawWithContent {
-                    plotLayer.record { this@drawWithContent.drawContent() }
-                    drawLayer(plotLayer)
-                },
-            ) {
-                if (view.xy) XyView(processed, s, Modifier.fillMaxSize()) else WaveformView(
-                    processed = processed,
-                    settings = s,
-                    window = window,
-                    view = view,
-                    reference = reference,
-                    mathAutoScale = mathAuto,
-                    triggerState = st?.triggerState,
-                    onGesture = ::onGesture,
-                    modifier = Modifier.fillMaxSize(),
-                    marks = searchMarks.first,
-                    markSelected = searchMarks.second,
-                )
-                ChannelLegend(s, view, processing.math, mathAuto, window, Modifier.align(Alignment.TopEnd).padding(6.dp))
-                Column(Modifier.align(Alignment.BottomStart).padding(start = 22.dp, bottom = if (processed?.decoded?.isNotEmpty() == true) 24.dp else 4.dp)) {
-                    if (view.showInsight) processed?.insight?.let { ins ->
-                        Text(
-                            "${chName(ins.channel)}: ${ins.kind.label}" + (ins.details.firstOrNull()?.let { " · $it" } ?: ""),
-                            color = Palette.textDim,
-                            fontSize = 11.sp,
-                        )
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val fftOn = processing.fftChannel != 0
+                // With an open panel or on a phone on its side little height is left: then the
+                // spectrum goes beside the trace and the labels over it are kept short.
+                val low = maxHeight < 330.dp && (short || maxWidth >= 480.dp)
+                if (low && fftOn) {
+                    Row(Modifier.fillMaxSize()) {
+                        Wave(Modifier.weight(1f).fillMaxHeight(), low = true, values = this@BoxWithConstraints.maxWidth >= 760.dp)
+                        Column(Modifier.weight(1f).fillMaxHeight().padding(vertical = 4.dp)) {
+                            Spectra(Modifier.weight(1f).fillMaxWidth(), Modifier.weight(1f).fillMaxWidth())
+                        }
                     }
-                    if (view.showMeasurements) MeasurementBar(processed, view)
-                processed?.power?.let { pw ->
-                    Text(
-                        "P ${Units.format(pw.real, "W", 4)}  S ${Units.format(pw.apparent, "VA", 4)}  PF ${"%.3f".format(pw.powerFactor)}",
-                        color = Palette.warn,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                    )
-                }
-                }
-                if (view.meterOverlay && meter != null && meterView.reading != null) {
-                    Text(
-                        "DMM ${meterView.text(5)}" + (meterView.tag?.let { " $it" } ?: ""),
-                        color = Palette.ok,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 16.sp,
-                        modifier = Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = 6.dp)
-                            .background(Palette.background.copy(alpha = 0.7f), RoundedCornerShape(6.dp)).padding(4.dp),
-                    )
-                }
-            }
-            if (processing.fftChannel != 0) {
-                SpectrumView(
-                    spectrum = processed?.spectrum,
-                    harmonics = processed?.harmonics,
-                    channel = processing.fftChannel,
-                    logAxis = logAxis,
-                    modifier = Modifier.fillMaxWidth().height(150.dp).padding(horizontal = 4.dp),
-                )
-                if (waterfallOn) {
-                    WaterfallView(
-                        waterfall, waterfallVersion,
-                        modifier = Modifier.fillMaxWidth().height(130.dp).padding(horizontal = 4.dp).testTag("waterfall"),
-                    )
+                } else {
+                    // The trace always keeps the larger part.
+                    val share = maxHeight * (if (waterfallOn) 0.28f else 0.42f)
+                    val spectrumHeight = minOf(share, if (win.large) (win.height * 0.25f).coerceIn(150.dp, 320.dp) else 150.dp)
+                    val waterfallHeight = minOf(share, if (win.large) (win.height * 0.2f).coerceIn(130.dp, 280.dp) else 130.dp)
+                    Column(Modifier.fillMaxSize()) {
+                        Wave(Modifier.weight(1f).fillMaxWidth(), low, values = true)
+                        if (fftOn) Spectra(Modifier.fillMaxWidth().height(spectrumHeight), Modifier.fillMaxWidth().height(waterfallHeight))
+                    }
                 }
             }
         }
@@ -347,11 +392,11 @@ fun ScopeScreen(vm: AppViewModel) {
         }
     }
 
+    /** The buttons that open the panels; wrapped where there is room for all of them, else one row that scrolls. */
     @Composable
-    fun Controls(chipsModifier: Modifier) {
-        TransportRow(vm, s, st, stopped, ::snapshot)
-        snapNote?.let { Text(it, color = Palette.textDim, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp)) }
-        Row(chipsModifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
+    fun PanelChips(wrap: Boolean, modifier: Modifier = Modifier) {
+        @Composable
+        fun chips() {
             fun toggle(p: ScopePanel) {
                 panel = if (panel == p) null else p
             }
@@ -373,25 +418,176 @@ fun ScopeScreen(vm: AppViewModel) {
             Choice("History & hunt", panel == ScopePanel.CAPTURE || historyIndex != null || maskOn.enabled || huntOn.enabled, Palette.cursor) { toggle(ScopePanel.CAPTURE) }
             Choice("Display", panel == ScopePanel.DISPLAY) { toggle(ScopePanel.DISPLAY) }
         }
+        if (wrap) {
+            FlowRow(modifier.padding(horizontal = 6.dp, vertical = 2.dp)) { chips() }
+        } else {
+            Row(modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp)) { chips() }
+        }
     }
 
+    @Composable
+    fun SnapNote() {
+        snapNote?.let { Text(it, color = Palette.textDim, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp)) }
+    }
+
+    // Both keep their state (scroll position, typed text, afterglow) when the window turns or folds.
+    val plot = rememberMovable { PlotArea(Modifier.fillMaxSize()) }
+    val panels = rememberMovable { Panels(Modifier.fillMaxWidth()) }
+
     BoxWithConstraints(Modifier.fillMaxSize().background(Palette.background)) {
-        if (maxWidth > maxHeight && maxWidth >= 600.dp) {
-            // Landscape: the plot takes the left, controls and panels sit in a column on the right.
-            Row(Modifier.fillMaxSize()) {
-                PlotArea(Modifier.weight(1f).fillMaxHeight())
-                Column(Modifier.width(360.dp).fillMaxHeight()) {
-                    Box(Modifier.weight(1f)) { Panels(Modifier.fillMaxSize()) }
-                    Controls(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()))
+        val high = maxHeight
+        val wide = maxWidth
+        when {
+            // A phone on its side: the whole width for the trace, one row of controls under it,
+            // and a panel beside it only while it is open.
+            short && wide >= 600.dp -> Column(Modifier.fillMaxSize()) {
+                Row(Modifier.weight(1f)) {
+                    Box(Modifier.weight(1f).fillMaxHeight()) { plot() }
+                    if (panel != null) Box(Modifier.width(330.dp).fillMaxHeight()) { panels() }
+                }
+                SnapNote()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TransportRow(vm, s, st, stopped, Modifier, onSnapshot = ::snapshot)
+                    PanelChips(wrap = false, Modifier.weight(1f))
                 }
             }
-        } else {
-            Column(Modifier.fillMaxSize()) {
-                PlotArea(Modifier.weight(1f).fillMaxWidth())
-                Panels(Modifier.fillMaxWidth().heightIn(max = 300.dp))
-                Controls(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()))
+            // A tablet: a front panel beside the plot, with the main controls always in reach.
+            wide > high && wide >= 600.dp -> {
+                val dock = (wide * 0.3f).coerceIn(320.dp, 420.dp)
+                Row(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f).fillMaxHeight()) { plot() }
+                    Column(Modifier.width(dock).fillMaxHeight()) {
+                        TransportRow(vm, s, st, stopped, Modifier.fillMaxWidth(), timeBase = false, onSnapshot = ::snapshot)
+                        SnapNote()
+                        Box(Modifier.padding(horizontal = 12.dp)) { TimeBaseStep(e, s) }
+                        Box(Modifier.weight(1f)) {
+                            if (panel != null) panels() else QuickControls(vm, s, processed, stacked = true, Modifier.verticalScroll(rememberScrollState()))
+                        }
+                        PanelChips(wrap = high >= 640.dp, Modifier.fillMaxWidth())
+                    }
+                }
+            }
+            else -> Column(Modifier.fillMaxSize()) {
+                val roomy = wide >= 600.dp && high >= 700.dp
+                Box(Modifier.weight(1f).fillMaxWidth()) { plot() }
+                if (panel != null) {
+                    Box(Modifier.fillMaxWidth().heightIn(max = if (roomy) high * 0.42f else minOf(300.dp, high * 0.5f))) { panels() }
+                } else if (roomy) {
+                    QuickControls(vm, s, processed, stacked = false)
+                }
+                TransportRow(vm, s, st, stopped, Modifier.fillMaxWidth(), onSnapshot = ::snapshot)
+                SnapNote()
+                PanelChips(wrap = roomy && (panel == null || high >= 1000.dp), Modifier.fillMaxWidth())
             }
         }
+    }
+}
+
+/**
+ * The knobs of a bench scope: V/div and position of both channels and the trigger, in reach
+ * without opening a panel. [stacked]: the trigger under the channels, for a narrow column.
+ */
+@Composable
+private fun QuickControls(vm: AppViewModel, s: ScopeSettings?, p: ProcessedFrame?, stacked: Boolean, modifier: Modifier = Modifier) {
+    val e = vm.engine.value ?: return
+    val set = s ?: return
+    val gap = Arrangement.spacedBy(6.dp)
+
+    @Composable
+    fun ChannelCard(ch: Int, m: Modifier) {
+        val c = set.channel(ch)
+        val color = Palette.channel(ch)
+        QuickCard("CH$ch", color, m.testTag("quick-ch$ch"), action = {
+            Switch(checked = c.enabled, onCheckedChange = { e.setChannelEnabled(ch, it) }, modifier = Modifier.semantics { contentDescription = "Channel $ch on" })
+        }) {
+            QuickStep("V/div", Units.format(c.scale, "V"), color, { e.stepChannelScale(ch, -1) }, { e.stepChannelScale(ch, +1) })
+            QuickStep("Position", Units.format(c.offset, "V"), color, { e.setChannelOffset(ch, c.offset - c.scale / 5) }, { e.setChannelOffset(ch, c.offset + c.scale / 5) })
+        }
+    }
+
+    @Composable
+    fun TriggerCard(m: Modifier) {
+        val src = set.triggerSource
+        val scale = set.channel(src).scale
+        QuickCard("Trigger", Palette.trigger, m.testTag("quick-trigger"), action = {
+            // One tap turns these over; every other trigger setting is in the Trig panel.
+            CompactButton("CH$src", Palette.channel(src), filled = false) { e.setTriggerSource(3 - src) }
+            Spacer(Modifier.width(6.dp))
+            CompactButton(
+                if (set.triggerRising) " ↑ " else " ↓ ", Palette.trigger, filled = false,
+                label = if (set.triggerRising) "Rising edge" else "Falling edge",
+            ) {
+                if (set.triggerMode.startsWith("EDGE", ignoreCase = true)) e.setTriggerSlope(!set.triggerRising) else e.setTriggerPolarity(!set.triggerRising)
+            }
+        }) {
+            QuickStep("Level", Units.format(set.triggerLevel, "V"), Palette.trigger, { e.setTriggerLevel((set.triggerLevel ?: 0.0) - scale / 5) }, { e.setTriggerLevel((set.triggerLevel ?: 0.0) + scale / 5) })
+            Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                CompactButton("Level 50%", Palette.text, filled = false) {
+                    val m1 = p?.measurements?.get(src)
+                    val top = m1?.get(Measurement.TOP)
+                    val base = m1?.get(Measurement.BASE)
+                    if (top != null && base != null) e.setTriggerLevel((top + base) / 2)
+                }
+                CompactButton("FORCE", Palette.text, filled = false) { e.forceTrigger() }
+            }
+        }
+    }
+
+    if (stacked) {
+        Column(modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalArrangement = gap) {
+            Row(horizontalArrangement = gap) { for (ch in 1..2) ChannelCard(ch, Modifier.weight(1f)) }
+            TriggerCard(Modifier.fillMaxWidth())
+            GeneratorCard(vm)
+        }
+    } else {
+        Row(modifier.padding(horizontal = 6.dp, vertical = 2.dp), horizontalArrangement = gap) {
+            for (ch in 1..2) ChannelCard(ch, Modifier.weight(1f))
+            TriggerCard(Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun TimeBaseStep(e: ScopeEngine, s: ScopeSettings?) {
+    QuickStep("Time/div", s?.let { Units.format(it.timeScale, "s", 3) } ?: "--", Palette.text, { e.stepTimeScale(+1) }, { e.stepTimeScale(-1) }, "Slower time base", "Faster time base")
+}
+
+/** The generator next to the scope: its frequency and output, without leaving the trace. */
+@Composable
+private fun GeneratorCard(vm: AppViewModel) {
+    val g = vm.generator.collectAsState().value ?: return
+    val st by g.state.collectAsState()
+    LaunchedEffect(g) { g.refresh() }
+    QuickCard("Generator", Palette.accent, Modifier.fillMaxWidth().testTag("quick-generator"), action = {
+        Text(st.shape.label, color = Palette.textDim, fontSize = 13.sp, maxLines = 1)
+        Spacer(Modifier.width(8.dp))
+        Switch(checked = st.output, onCheckedChange = { g.setOutput(it) }, modifier = Modifier.semantics { contentDescription = "Generator output on" })
+    }) {
+        QuickStep("Frequency", Units.format(st.frequency, "Hz", 4), Palette.accent, { g.setFrequency(Units.step125(st.frequency, -1).coerceAtLeast(0.1)) }, { g.setFrequency(Units.step125(st.frequency, +1)) })
+    }
+}
+
+@Composable
+private fun QuickCard(title: String, color: Color, modifier: Modifier, action: @Composable () -> Unit, content: @Composable () -> Unit) {
+    Column(modifier.background(Palette.surface, RoundedCornerShape(12.dp)).padding(horizontal = 6.dp, vertical = 4.dp)) {
+        Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = color, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, modifier = Modifier.weight(1f))
+            action()
+        }
+        content()
+    }
+}
+
+/** A value between two buttons, narrow enough for two next to each other in the front panel. */
+@Composable
+private fun QuickStep(label: String, value: String, color: Color, onMinus: () -> Unit, onPlus: () -> Unit, minusLabel: String = "$label down", plusLabel: String = "$label up") {
+    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+        CompactButton(" − ", Palette.text, filled = false, label = minusLabel, onClick = onMinus)
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label, color = Palette.textDim, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
+            Text(value, color = color, fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 17.sp, maxLines = 1, softWrap = false)
+        }
+        CompactButton(" + ", Palette.text, filled = false, label = plusLabel, onClick = onPlus)
     }
 }
 
@@ -431,77 +627,90 @@ private fun StatusBar(s: ScopeSettings?, st: ScopeStatus?, fps: Double, rolling:
 }
 
 @Composable
-private fun ChannelLegend(s: ScopeSettings?, view: org.openosc.android.ViewOptions, math: MathOperation?, mathAuto: Double, window: Pair<Double, Double>, modifier: Modifier) {
-    Column(modifier.background(Palette.background.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(4.dp), horizontalAlignment = Alignment.End) {
+private fun ChannelLegend(s: ScopeSettings?, view: org.openosc.android.ViewOptions, math: MathOperation?, mathAuto: Double, window: Pair<Double, Double>, oneLine: Boolean, modifier: Modifier) {
+    val size = 12.sp * LocalScreen.current.plotText
+
+    @Composable
+    fun entries() {
         val span = window.second - window.first
-        Text("${Units.format(span / 10, "s")}/div", color = Palette.text, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        Text("${Units.format(span / 10, "s")}/div", color = Palette.text, fontSize = size, fontFamily = FontFamily.Monospace)
         if (s != null) for (ch in 1..2) {
             val c = s.channel(ch)
             if (!c.enabled) continue
             Text(
                 "CH$ch ${view.quantity(ch, c.scale)}/div ${if (c.acCoupled) "AC" else "DC"}" + if (c.probe != 1.0) " ×${c.probe.toInt()}" else "",
                 color = Palette.channel(ch),
-                fontSize = 12.sp,
+                fontSize = size,
                 fontFamily = FontFamily.Monospace,
             )
         }
         if (math != null) {
             val sc = if (view.mathScale > 0) view.mathScale else mathAuto
-            Text("M ${math.label} ${Units.format(sc, "")}/div", color = Palette.math, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+            Text("M ${math.label} ${Units.format(sc, "")}/div", color = Palette.math, fontSize = size, fontFamily = FontFamily.Monospace)
         }
     }
+    val box = modifier.background(Palette.background.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(horizontal = 4.dp, vertical = if (oneLine) 0.dp else 4.dp)
+    if (oneLine) FlowRow(box, horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)) { entries() }
+    else Column(box, horizontalAlignment = Alignment.End) { entries() }
 }
 
 @Composable
-private fun MeasurementBar(p: ProcessedFrame?, view: ViewOptions) {
+private fun MeasurementBar(p: ProcessedFrame?, view: ViewOptions, short: Boolean) {
     if (p == null) return
-    Column(Modifier.background(Palette.background.copy(alpha = 0.65f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 3.dp)) {
+    val size = 12.sp * LocalScreen.current.plotText
+    Column(Modifier.background(Palette.background.copy(alpha = 0.65f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = if (short) 0.dp else 3.dp)) {
         for ((ch, m) in p.measurements.toSortedMap()) {
             // One unbreakable item per value, so a line never splits a number from its unit.
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(chName(ch), color = Palette.channel(ch), fontSize = 12.sp, fontFamily = FontFamily.Monospace, softWrap = false)
+                Text(chName(ch), color = Palette.channel(ch), fontSize = size, fontFamily = FontFamily.Monospace, softWrap = false)
                 for (k in view.measurements) {
-                    Text("${k.label} ${view.measured(ch, k, m[k])}", color = Palette.channel(ch), fontSize = 12.sp, fontFamily = FontFamily.Monospace, softWrap = false, maxLines = 1)
+                    Text("${k.label} ${view.measured(ch, k, m[k])}", color = Palette.channel(ch), fontSize = size, fontFamily = FontFamily.Monospace, softWrap = false, maxLines = 1)
                 }
             }
         }
-        p.delay?.let { (d, ph) ->
-            if (d != null) Text("CH1→CH2 delay ${Units.format(d, "s")}" + (ph?.let { "  phase %.1f°".format(it) } ?: ""), color = Palette.textDim, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        if (!short) p.delay?.let { (d, ph) ->
+            if (d != null) Text("CH1→CH2 delay ${Units.format(d, "s")}" + (ph?.let { "  phase %.1f°".format(it) } ?: ""), color = Palette.textDim, fontSize = size, fontFamily = FontFamily.Monospace)
         }
     }
 }
 
 @Composable
-private fun TransportRow(vm: AppViewModel, s: ScopeSettings?, st: ScopeStatus?, stopped: Boolean, onSnapshot: (Boolean) -> Unit) {
+private fun TransportRow(vm: AppViewModel, s: ScopeSettings?, st: ScopeStatus?, stopped: Boolean, modifier: Modifier, timeBase: Boolean = true, onSnapshot: (Boolean) -> Unit) {
     val e = vm.engine.value ?: return
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    // Two groups, so that a narrow column puts the time base on a line of its own instead of
+    // squeezing its last button away.
+    FlowRow(
+        modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        CompactButton(if (stopped) "RUN" else "STOP", if (stopped) Palette.ok else Palette.bad) { if (stopped) e.run() else e.stopAcquisition() }
-        CompactButton("SINGLE", if (st?.sweep == Sweep.SINGLE) Palette.warn else Palette.accent) { e.single() }
-        val autoRunning by e.autoSetupRunning.collectAsState()
-        CompactButton(if (autoRunning) "AUTO…" else "AUTO", if (autoRunning) Palette.warn else Palette.accent) { if (!autoRunning) e.autoSetup() }
-        Box {
-            var menu by remember { mutableStateOf(false) }
-            CompactButton("PNG", Palette.text, filled = false) { menu = true }
-            androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                androidx.compose.material3.DropdownMenuItem(text = { Text("Save picture") }, onClick = { menu = false; onSnapshot(false) })
-                androidx.compose.material3.DropdownMenuItem(text = { Text("Share picture") }, onClick = { menu = false; onSnapshot(true) })
+        Row(Modifier.padding(end = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            CompactButton(if (stopped) "RUN" else "STOP", if (stopped) Palette.ok else Palette.bad) { if (stopped) e.run() else e.stopAcquisition() }
+            CompactButton("SINGLE", if (st?.sweep == Sweep.SINGLE) Palette.warn else Palette.accent) { e.single() }
+            val autoRunning by e.autoSetupRunning.collectAsState()
+            CompactButton(if (autoRunning) "AUTO…" else "AUTO", if (autoRunning) Palette.warn else Palette.accent) { if (!autoRunning) e.autoSetup() }
+            Box {
+                var menu by remember { mutableStateOf(false) }
+                CompactButton("PNG", Palette.text, filled = false) { menu = true }
+                androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Save picture") }, onClick = { menu = false; onSnapshot(false) })
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Share picture") }, onClick = { menu = false; onSnapshot(true) })
+                }
             }
         }
-        Spacer(Modifier.weight(1f))
-        CompactButton(" − ", Palette.text, filled = false) { e.stepTimeScale(+1) }
-        Text(
-            s?.let { Units.format(it.timeScale, "s", 3) } ?: "--",
-            fontFamily = FontFamily.Monospace,
-            color = Palette.text,
-            fontSize = 14.sp,
-            maxLines = 1,
-            softWrap = false,
-        )
-        CompactButton(" + ", Palette.text, filled = false) { e.stepTimeScale(-1) }
+        if (timeBase) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            CompactButton(" − ", Palette.text, filled = false, label = "Slower time base") { e.stepTimeScale(+1) }
+            Text(
+                s?.let { Units.format(it.timeScale, "s", 3) } ?: "--",
+                fontFamily = FontFamily.Monospace,
+                color = Palette.text,
+                fontSize = 14.sp,
+                maxLines = 1,
+                softWrap = false,
+            )
+            CompactButton(" + ", Palette.text, filled = false, label = "Faster time base") { e.stepTimeScale(-1) }
+        }
     }
 }
 

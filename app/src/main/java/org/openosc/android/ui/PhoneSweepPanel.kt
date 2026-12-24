@@ -76,9 +76,10 @@ private fun rangeName(r: Pair<Double, Double>) = "${Units.format(r.first, "Hz", 
  * Sweeps driven by the phone, for any firmware with a generator: the phone steps the
  * generator, ranges the scope and measures CH2/CH1 at every frequency. Two jobs: a Bode plot
  * of a circuit, or the impedance curve of a part (with loudspeaker Thiele–Small parameters).
+ * [header] goes above the plot.
  */
 @Composable
-fun PhoneSweepPanel(vm: AppViewModel) {
+fun PhoneSweepPanel(vm: AppViewModel, header: @Composable () -> Unit) {
     val ps = vm.phoneSweep.collectAsState().value ?: return
     val engine by vm.engine.collectAsState()
     val connection by vm.connection.collectAsState()
@@ -135,7 +136,16 @@ fun PhoneSweepPanel(vm: AppViewModel) {
     val resultMode = st.plan.mode
     val hasResults = st.samples.isNotEmpty() && !st.calibrating
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val impedance = resultMode == SweepMode.IMPEDANCE
+    val points = remember(st.samples, st.calibration, resultMode) { if (impedance) emptyList() else st.response() }
+    val summary = remember(points) { BodeAnalysis.analyze(points) }
+    val impedancePoints = remember(st.samples, st.calibration, resultMode) { if (impedance) st.impedance() else emptyList() }
+    val re = Units.parse(reText)?.takeIf { it > 0 }
+    val impedanceSummary = remember(impedancePoints, re) { if (impedance) ImpedanceAnalysis.analyze(impedancePoints, re) else null }
+
+    val columns = bodeColumns()
+    val plotPane: @Composable () -> Unit = {
+        header()
         if (st.running) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Tag(if (st.calibrating) "CAL" else "SWEEP", if (st.calibrating) Palette.warn else Palette.ok)
@@ -152,12 +162,19 @@ fun PhoneSweepPanel(vm: AppViewModel) {
         st.message?.let { Text(it, color = if (it.startsWith("Thru")) Palette.ok else Palette.warn, fontSize = 12.sp) }
         note?.let { Text(it, color = Palette.textDim, fontSize = 12.sp) }
 
-        // Results first; the setup folds away once there is something to look at.
+        // Results first; on a phone the setup folds away once there is something to look at.
+        when {
+            !hasResults -> if (columns > 1) BodePlot(emptyList(), null, Modifier.fillMaxWidth().height(bodePlotHeight()), emptyText = "The curve appears here once a sweep runs.")
+            impedance -> ImpedancePlot(impedancePoints, impedanceSummary, Modifier.fillMaxWidth().height(bodePlotHeight()).testTag("impedance-plot"))
+            else -> BodePlot(points, summary, Modifier.fillMaxWidth().height(bodePlotHeight()).testTag("phone-bode-plot"), emptyText = "Measuring…")
+        }
+    }
+
+    val setupPane: @Composable () -> Unit = {
         if (hasResults) {
-            if (resultMode != SweepMode.IMPEDANCE) {
-                val points = remember(st.samples, st.calibration) { st.response() }
-                val summary = remember(points) { BodeAnalysis.analyze(points) }
-                BodePlot(points, summary, Modifier.fillMaxWidth().height(300.dp).testTag("phone-bode-plot"), emptyText = "Measuring…")
+            if (impedance) {
+                impedanceSummary?.let { ImpedanceCard(it, st.plan.senseOhms) }
+            } else {
                 summary?.let { SummaryCard(it) }
                 if (resultMode == SweepMode.ACOUSTIC) {
                     Text(
@@ -167,16 +184,10 @@ fun PhoneSweepPanel(vm: AppViewModel) {
                         fontSize = 12.sp,
                     )
                 }
-            } else {
-                val points = remember(st.samples, st.calibration) { st.impedance() }
-                val re = Units.parse(reText)?.takeIf { it > 0 }
-                val summary = remember(points, re) { ImpedanceAnalysis.analyze(points, re) }
-                ImpedancePlot(points, summary, Modifier.fillMaxWidth().height(300.dp).testTag("impedance-plot"))
-                summary?.let { ImpedanceCard(it, st.plan.senseOhms) }
             }
             if (!st.running) FlowRow {
                 ActionButton("Sweep again", Palette.ok) { start(false) }
-                ActionButton(if (showSetup) "Hide setup" else "Setup") { showSetup = !showSetup }
+                if (columns == 1) ActionButton(if (showSetup) "Hide setup" else "Setup") { showSetup = !showSetup }
                 val csv = { PhoneSweepMath.toCsv(st.samples, resultMode, st.plan.senseOhms, st.calibration).toByteArray() }
                 val name = when (resultMode) {
                     SweepMode.RESPONSE -> "openosc-sweep"
@@ -188,7 +199,7 @@ fun PhoneSweepPanel(vm: AppViewModel) {
             }
         }
 
-        if (!st.running && (!hasResults || showSetup)) {
+        if (!st.running && (!hasResults || showSetup || columns > 1)) {
             ChoiceRow("Measure", SweepMode.entries.toList(), mode, { it.label }) { mode = it }
             Text(
                 when (mode) {
@@ -244,6 +255,7 @@ fun PhoneSweepPanel(vm: AppViewModel) {
             )
         }
     }
+    AdaptivePanes(listOf(plotPane, setupPane), columns, BODE_WEIGHTS, modifier = Modifier.background(Palette.background))
 }
 
 @Composable
@@ -285,10 +297,11 @@ private fun ImpedanceCard(s: ImpedanceSummary, sense: Double) {
 @Composable
 private fun ImpedancePlot(points: List<ImpedancePoint>, summary: ImpedanceSummary?, modifier: Modifier) {
     var cursor by remember { mutableStateOf<Float?>(null) }
-    val textPaint = remember {
+    val u = plotUnit()
+    val textPaint = remember(u) {
         Paint().apply {
             isAntiAlias = true
-            textSize = 26f
+            textSize = 26 * u
             color = Palette.textDim.toArgb()
         }
     }
@@ -305,14 +318,14 @@ private fun ImpedancePlot(points: List<ImpedancePoint>, summary: ImpedanceSummar
         val zLo = floor(log10(valid.minOf { it.ohms!! }.coerceAtLeast(1e-3)))
         val zHi = ceil(log10(valid.maxOf { it.ohms!! }.coerceAtLeast(1e-3))).let { if (it <= zLo) zLo + 1 else it }
         Canvas(
-            Modifier.fillMaxSize().pointerInput(points) {
-                detectTapGestures { o -> cursor = if (cursor != null && kotlin.math.abs(o.x - cursor!!) < 20) null else o.x }
+            Modifier.fillMaxSize().pointerInput(points, u) {
+                detectTapGestures { o -> cursor = if (cursor != null && kotlin.math.abs(o.x - cursor!!) < 20 * u) null else o.x }
             },
         ) {
-            val left = 64f
-            val right = size.width - 56f
-            val top = 8f
-            val bottom = size.height - 30f
+            val left = 64 * u
+            val right = size.width - 56 * u
+            val top = 8 * u
+            val bottom = size.height - 30 * u
             val lx0 = log10(fMin)
             val lx1 = log10(fMax).let { if (it <= lx0) lx0 + 1 else it }
             fun x(f: Double) = (left + (log10(f) - lx0) / (lx1 - lx0) * (right - left)).toFloat()
@@ -330,7 +343,7 @@ private fun ImpedancePlot(points: List<ImpedancePoint>, summary: ImpedanceSummar
                     if (m == 1.0 || (lx1 - lx0) < 2.5) {
                         textPaint.textAlign = Paint.Align.CENTER
                         textPaint.color = Palette.textDim.toArgb()
-                        nc.drawText(Units.format(f, "Hz", 2).replace(".0 ", " "), xx, size.height - 6f, textPaint)
+                        nc.drawText(Units.format(f, "Hz", 2).replace(".0 ", " "), xx, size.height - 6 * u, textPaint)
                     }
                 }
                 d++
@@ -346,7 +359,7 @@ private fun ImpedancePlot(points: List<ImpedancePoint>, summary: ImpedanceSummar
                         textPaint.textAlign = Paint.Align.RIGHT
                         textPaint.color = zColor.toArgb()
                         // Clear of the frequency labels below the plot.
-                        nc.drawText(Units.format(z, "Ω", 2).replace(".0 ", " "), left - 6f, (yy + 9f).coerceIn(top + 18f, bottom - 2f), textPaint)
+                        nc.drawText(Units.format(z, "Ω", 2).replace(".0 ", " "), left - 6 * u, (yy + 9 * u).coerceIn(top + 18 * u, bottom - 2 * u), textPaint)
                     }
                 }
                 e++
@@ -354,11 +367,11 @@ private fun ImpedancePlot(points: List<ImpedancePoint>, summary: ImpedanceSummar
             for (p in listOf(90.0, 45.0, 0.0, -45.0, -90.0)) {
                 textPaint.textAlign = Paint.Align.LEFT
                 textPaint.color = phColor.toArgb()
-                nc.drawText("${p.toInt()}°", right + 6f, (yp(p) + 9f).coerceIn(top + 18f, bottom - 2f), textPaint)
+                nc.drawText("${p.toInt()}°", right + 6 * u, (yp(p) + 9 * u).coerceIn(top + 18 * u, bottom - 2 * u), textPaint)
             }
             drawLine(phColor.copy(alpha = 0.35f), Offset(left, yp(0.0)), Offset(right, yp(0.0)))
             summary?.resonanceHz?.let { f0 ->
-                if (f0 in fMin..fMax) drawLine(Palette.trigger, Offset(x(f0), top), Offset(x(f0), bottom), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
+                if (f0 in fMin..fMax) drawLine(Palette.trigger, Offset(x(f0), top), Offset(x(f0), bottom), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6 * u, 6 * u)))
             }
 
             fun curve(sel: (ImpedancePoint) -> Double?, y: (Double) -> Float, color: androidx.compose.ui.graphics.Color) {
@@ -389,7 +402,7 @@ private fun ImpedancePlot(points: List<ImpedancePoint>, summary: ImpedanceSummar
                     (near.phaseDeg?.let { "%.1f°".format(it) } ?: "--")
                 textPaint.textAlign = if (xx > size.width / 2) Paint.Align.RIGHT else Paint.Align.LEFT
                 textPaint.color = Palette.text.toArgb()
-                nc.drawText(label, if (xx > size.width / 2) xx - 8f else xx + 8f, top + 24f, textPaint)
+                nc.drawText(label, if (xx > size.width / 2) xx - 8 * u else xx + 8 * u, top + 24 * u, textPaint)
             }
         }
         Row(Modifier.align(Alignment.TopEnd).padding(end = 60.dp, top = 4.dp)) {
