@@ -373,6 +373,13 @@ class ScreenshotTour {
         org.junit.Assert.assertEquals(1.0, vpp, 0.15)
         vm.updateProcessing { it.copy(channelFilters = emptyMap()) }
         vm.updateView { it.copy(cursors = CursorMode.OFF, sensors = emptyMap()) }
+        // The generator's 1 V sine is 0.707 V RMS: -3.01 dBV and -0.79 dBu.
+        compose.onNodeWithText("Measure").performScrollTo().performClick()
+        compose.onNodeWithText("dBu").performScrollTo().performClick()
+        settle(800)
+        org.junit.Assert.assertEquals("-0.79 dBu", vm.view.value.measured(1, Measurement.RMS, 0.70711))
+        shot("09-scope-dbu")
+        vm.updateView { it.copy(levels = LevelUnit.VOLT) }
         // High definition: the trace becomes one line of means.
         compose.onNodeWithText("Display").performScrollTo().performClick()
         vm.updateView { it.copy(hd = true, resolution = 1024) }

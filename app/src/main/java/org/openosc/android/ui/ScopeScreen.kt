@@ -59,6 +59,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.openosc.android.AppViewModel
+import org.openosc.android.LevelUnit
 import org.openosc.android.Connection
 import org.openosc.android.CursorMode
 import org.openosc.android.ViewOptions
@@ -1138,6 +1139,7 @@ private fun MeasurePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Un
                 }
             }
         }
+        ChoiceRow("RMS values in", LevelUnit.entries, view.levels, { it.label }) { u -> vm.updateView { it.copy(levels = u) } }
         p?.measurements?.toSortedMap()?.forEach { (ch, set) ->
             SectionTitle(chName(ch))
             FlowRow {

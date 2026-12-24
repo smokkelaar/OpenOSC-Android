@@ -107,6 +107,17 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
             windowDirty = true
         }
 
+    /**
+     * Fetch at least a quarter of the screen extra on both sides, so that a filter on the phone
+     * settles before the part that shows. Long records then have fewer points on the screen.
+     */
+    @Volatile
+    var wideMargin = false
+        set(value) {
+            if (field != value) windowDirty = true
+            field = value
+        }
+
     private val _hdAvailable = MutableStateFlow(false)
 
     /** The meter can send the mean of all samples behind each point (firmware 0.24 and later). */
@@ -609,7 +620,7 @@ class ScopeEngine(private val session: ScpiSession, private val scope: Coroutine
             start = (start + (shift / rec.sampleInterval).roundToInt()).coerceIn(1, max(1, recN - n + 1))
         }
         var margin = n / 2
-        if (n + 2 * margin > cap) margin = max(16, (cap - n) / 2)
+        if (n + 2 * margin > cap) margin = max(if (wideMargin) n / 4 else 16, (cap - n) / 2)
         val first = (start - margin).coerceIn(1, recN)
         val last = (start + n - 1 + margin).coerceIn(first, recN)
         val count = last - first + 1
