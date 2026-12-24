@@ -188,7 +188,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val files: StateFlow<FileStore?> = _files
 
     /** Spoken readings, auto-capture, continuity alert, statistics and logging for the DMM. */
-    val assistant = MeterAssistant(app, viewModelScope)
+    val assistant = MeterAssistant(app, viewModelScope).also { a ->
+        a.update {
+            it.copy(
+                conversion = org.openosc.core.dmm.Conversion.decode(prefs.getString("conversion", null)),
+                fahrenheit = prefs.getBoolean("fahrenheit", false),
+            )
+        }
+    }
+
+    /** The multimeter's unit conversion, kept for the next time. */
+    fun setConversion(c: org.openosc.core.dmm.Conversion) {
+        assistant.update { it.copy(conversion = c) }
+        prefs.edit().putString("conversion", c.encode()).apply()
+    }
+
+    fun setFahrenheit(on: Boolean) {
+        assistant.update { it.copy(fahrenheit = on) }
+        prefs.edit().putBoolean("fahrenheit", on).apply()
+    }
+
 
     val processing = MutableStateFlow(loadProcessing())
     val view = MutableStateFlow(loadView())
@@ -1095,8 +1114,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (sweep?.running == true) {
             return "Sweep: point ${sweep.step} of ${sweep.total}" + (sweep.currentHz?.let { " at ${Units.format(it, "Hz", 3)}" } ?: "")
         }
-        val reading = _meter.value?.reading?.value
-        val value = reading?.let { r -> if (r.overload) "OL" else Units.format(r.value, r.function?.unit ?: "", 4) }
+        val value = assistant.view.value.takeIf { it.reading != null }?.text(4)
         if (assistant.dischargeRunning) {
             val d = assistant.dischargeState.value
             return "Battery test: " + listOfNotNull(
@@ -1105,6 +1123,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 d?.elapsedS?.let { "%d:%02d".format((it / 60).toInt(), (it % 60).toInt()) },
             ).joinToString(" · ")
         }
+        if (assistant.eventsRunning) return "Counting events: ${assistant.events.value?.count ?: 0} · ${value ?: "--"}"
         if (assistant.options.value.logging) return "Logging the meter: ${value ?: "--"} · ${assistant.log.value.size} readings"
         return null
     }
@@ -1122,7 +1141,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             m.stop()
             return
         }
-        if (screenVisible || floating || view.value.meterOverlay || assistant.options.value.logging || assistant.dischargeRunning || testNeedsMeter) m.start() else m.stop()
+        if (screenVisible || floating || view.value.meterOverlay || assistant.options.value.logging || assistant.dischargeRunning || assistant.eventsRunning || testNeedsMeter) m.start() else m.stop()
     }
 
     private val usbEvents = object : android.content.BroadcastReceiver() {

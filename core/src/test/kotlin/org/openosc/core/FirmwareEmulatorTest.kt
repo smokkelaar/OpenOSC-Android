@@ -78,6 +78,44 @@ class FirmwareEmulatorTest : EmulatorHarness("OPENOSC_EMULATOR", "openosc.emulat
         engine.stop()
     }
 
+    /** The meter stays in Single after one; RUN in the app goes back to the sweep before it. */
+    @Test
+    fun runAfterSingleGoesBackToTheSweep() = runBlocking {
+        val engine = ScopeEngine(tracedSession(), scope)
+        engine.start()
+        expect("a status", 5000) { engine.status.first { it != null } }
+        engine.setSweep(org.openosc.core.model.Sweep.NORMAL)
+        engine.single()
+        expect("the capture", 8000) { engine.status.first { it != null && it.stopped } }
+        delay(900)
+        assertEquals(org.openosc.core.model.Sweep.SINGLE, engine.status.value!!.sweep)
+        engine.run()
+        delay(900)
+        assertEquals(org.openosc.core.model.Sweep.NORMAL, engine.status.value!!.sweep)
+        engine.stop()
+    }
+
+    /** Swap CH1/CH2 on the meter: its screen calls the 3.3 V pulses CH1 from then on, and so does the app. */
+    @Test
+    fun channelNamesFollowTheMetersSwap() = runBlocking {
+        val engine = ScopeEngine(tracedSession(), scope)
+        engine.start()
+        engine.setChannelScale(1, 0.5)
+        engine.setChannelScale(2, 1.0)
+        expect("both scales", 5000) { engine.settings.first { it != null && it.channel(1).scale == 0.5 && it.channel(2).scale == 1.0 } }
+        engine.command("SYST:SET \"display.swap_channels\",ON")
+        try {
+            expect("the swap", 9000) { engine.swapped.first { it } }
+            expect("the scales", 5000) { engine.settings.first { it != null && it.channel(1).scale == 1.0 && it.channel(2).scale == 0.5 } }
+            delay(600)
+            assertTrue(engine.frame.value!!.trace(1)!!.min.maxOrNull()!! in 3.1f..3.5f, "CH1 is the pulse input")
+        } finally {
+            engine.command("SYST:SET \"display.swap_channels\",OFF")
+        }
+        expect("no swap", 9000) { engine.swapped.first { !it } }
+        engine.stop()
+    }
+
     /** SINGLE pressed on the meter while the app shows a stopped record: the new record replaces it. */
     @Test
     fun aSingleCaptureWhileStoppedIsFetched() = runBlocking {

@@ -161,11 +161,20 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Big reading, every function, auto range, REL, HOLD, min/max/mean/σ and a trend chart.
 - Hands-free: the phone speaks the reading, or captures each settled test point
   automatically (beep, vibration and spoken value) so you can keep your eyes on the probes.
-- Continuity alert with beep and vibration on the phone.
+- Readings in the unit you need: Pt100 to Pt2000 and NTC temperature sensors on Ω (with the
+  lead resistance taken off), 4–20 mA and 0–20 mA loops in bar, °C or any unit (square root,
+  NAMUR NE43 fault bands), dBV, dBu and dBm, current clamps, shunts and any other scale, a
+  one or two-point correction for a thermocouple, and °F. Statistics, trend, log, sorting and
+  speech all follow.
+- Event counter and stopwatch: how often, when and how long the reading was above or below a
+  limit (a pump's run time, a relay that drops out), with an alarm.
+- A trend over any length of time that keeps the extremes, and the time of min and max.
+- Continuity alert with beep and vibration on the phone. Diode test: a tone on a short, a pip
+  on a good junction.
 - Logger with the phone's clock, exported as CSV. Keeps running while you use the other tabs.
 - Thermocouple type (B, E, J, K, N, R, S, T) for the temperature function.
 - Parts sorting: enter a nominal value and tolerance; every settled reading gets GOOD, LOW or
-  HIGH by sound, voice and colour, with a running count.
+  HIGH by sound, voice and colour, with a running count, a histogram and Cp/Cpk.
 - Resistors: the nearest E24 and E96 values with the deviation and the colour bands.
 - Battery capacity test: the voltage across a known load (or the current in series) is
   integrated into mAh and Wh until the cut-off voltage.

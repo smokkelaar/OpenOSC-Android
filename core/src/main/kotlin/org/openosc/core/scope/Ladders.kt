@@ -110,6 +110,23 @@ object Units {
         return String.format(java.util.Locale.ROOT, "%.${decimals}f %s%s", scaled, prefix, unit)
     }
 
+    private val scaled = setOf("V", "A", "Ω", "F", "Hz", "s", "W", "VA", "var", "H", "Wh", "Ah", "J", "T", "g", "m", "N", "S")
+
+    /** Whether k, m and µ go with [unit]: volts yes, °C, dB, % or bar no. */
+    fun isScaled(unit: String): Boolean = unit in scaled
+
+    /** A multimeter reading in any unit: with a prefix where the unit takes one. */
+    fun reading(value: Double?, unit: String, digits: Int): String =
+        if (isScaled(unit)) format(value, unit, digits) else plain(value, unit, digits)
+
+    /** The number as it is, with [digits] significant digits but at most three decimals. */
+    fun plain(value: Double?, unit: String, digits: Int): String {
+        if (value == null || value.isNaN() || value.isInfinite()) return "--"
+        val a = abs(value)
+        val whole = if (a < 1) 1 else floor(log10(a)).toInt() + 1
+        return String.format(java.util.Locale.ROOT, "%.${(digits - whole).coerceIn(0, 3)}f %s", value, unit).trimEnd()
+    }
+
     /**
      * Reads what a person types: "1.5k", "2 MHz", "100m", "4u7", "0,5". The unit letters after
      * the prefix are ignored. Returns null when it is not a number.

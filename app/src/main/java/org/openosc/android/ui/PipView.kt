@@ -46,15 +46,11 @@ private fun PipMeter(vm: AppViewModel) {
     val tally by vm.assistant.tally.collectAsState()
     val opts by vm.assistant.options.collectAsState()
     val r = mv.reading
-    val unit = r?.function?.unit ?: ""
+    val unit = mv.unit
     Column(Modifier.fillMaxSize().padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(r?.function?.label ?: "Meter", color = Palette.textDim, fontSize = 11.sp)
         Text(
-            when {
-                r == null -> "--"
-                r.overload && !mv.hold -> "OL"
-                else -> Units.format(mv.display, unit, 5)
-            },
+            mv.text(5),
             color = if (mv.hold) Palette.warn else Palette.ok,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
@@ -63,7 +59,7 @@ private fun PipMeter(vm: AppViewModel) {
         if (opts.sort != null) {
             tally.last?.let { Text(it.label, color = if (it.name == "PASS") Palette.ok else Palette.bad, fontWeight = FontWeight.Bold, fontSize = 16.sp) }
         } else {
-            mv.stats?.let { s -> Text("${Units.format(s.min, unit, 4)} … ${Units.format(s.max, unit, 4)}", color = Palette.textDim, fontSize = 10.sp) }
+            mv.stats?.let { s -> Text("${Units.reading(s.min, unit, 4)} … ${Units.reading(s.max, unit, 4)}", color = Palette.textDim, fontSize = 10.sp) }
         }
     }
 }
