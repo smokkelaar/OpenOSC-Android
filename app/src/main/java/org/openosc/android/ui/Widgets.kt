@@ -2,9 +2,14 @@
 
 package org.openosc.android.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,8 +33,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -107,17 +118,38 @@ fun ActionButton(text: String, color: Color = Palette.accent, onClick: () -> Uni
     }
 }
 
+/** Between two steps of a held button: slow enough for the link to the meter to keep up. */
+private const val REPEAT_MS = 160L
+
 /**
  * A narrow button for crowded rows (the scope's transport row): no Material minimum width,
  * tight padding, one line. [label] is what TalkBack says for a button that shows only a sign.
+ * [repeat]: holding the button keeps stepping, like turning a knob.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun CompactButton(text: String, color: Color = Palette.accent, filled: Boolean = true, label: String? = null, padding: Dp = 9.dp, onClick: () -> Unit) {
+fun CompactButton(text: String, color: Color = Palette.accent, filled: Boolean = true, label: String? = null, padding: Dp = 9.dp, repeat: Boolean = false, onClick: () -> Unit) {
     val shape = RoundedCornerShape(18.dp)
     val base = Modifier.height(36.dp).clip(shape)
     val styled = if (filled) base.background(Palette.surfaceHigh, shape) else base.border(1.dp, Palette.gridStrong, shape)
     val spoken = if (label != null) Modifier.semantics { contentDescription = label } else Modifier
-    Box(styled.clickable(onClick = onClick).then(spoken).padding(horizontal = padding), contentAlignment = Alignment.Center) {
+    val press = if (repeat) {
+        val step by rememberUpdatedState(onClick)
+        val source = remember { MutableInteractionSource() }
+        val pressed by source.collectIsPressedAsState()
+        var held by remember { mutableStateOf(false) }
+        LaunchedEffect(held, pressed) {
+            if (!pressed) held = false
+            while (held) {
+                step()
+                delay(REPEAT_MS)
+            }
+        }
+        Modifier.combinedClickable(interactionSource = source, indication = LocalIndication.current, onLongClick = { held = true }, onClick = onClick)
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
+    Box(styled.then(press).then(spoken).padding(horizontal = padding), contentAlignment = Alignment.Center) {
         Text(text, color = color, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, softWrap = false)
     }
 }

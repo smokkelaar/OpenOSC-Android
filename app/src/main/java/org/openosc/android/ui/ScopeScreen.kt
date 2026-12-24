@@ -464,21 +464,32 @@ fun ScopeScreen(vm: AppViewModel) {
             // A tablet: a front panel beside the plot, with the main controls always in reach.
             wide > high && wide >= 600.dp -> {
                 val dock = (wide * 0.3f).coerceIn(320.dp, 420.dp)
+                // A desktop-sized window: an open panel gets a column of its own and the knobs stay.
+                val roomForBoth = wide >= 1400.dp
+                val extra = @Composable {
+                    if (roomForBoth && panel != null) Box(Modifier.width(400.dp).fillMaxHeight()) { panels() }
+                }
                 val controls = @Composable {
                     Column(Modifier.width(dock).fillMaxHeight()) {
                         TransportRow(vm, s, st, stopped, Modifier.fillMaxWidth(), timeBase = false, onSnapshot = ::snapshot)
                         SnapNote()
                         Box(Modifier.padding(horizontal = 12.dp)) { TimeBaseStep(e, s) }
                         Box(Modifier.weight(1f)) {
-                            if (panel != null) panels() else QuickControls(vm, s, processed, stacked = true, Modifier.verticalScroll(rememberScrollState()))
+                            if (panel != null && !roomForBoth) panels() else QuickControls(vm, s, processed, stacked = true, Modifier.verticalScroll(rememberScrollState()))
                         }
                         PanelChips(wrap = high >= 640.dp, Modifier.fillMaxWidth())
                     }
                 }
                 Row(Modifier.fillMaxSize()) {
-                    if (view.controlsLeft) controls()
+                    if (view.controlsLeft) {
+                        controls()
+                        extra()
+                    }
                     Box(Modifier.weight(1f).fillMaxHeight()) { plot() }
-                    if (!view.controlsLeft) controls()
+                    if (!view.controlsLeft) {
+                        extra()
+                        controls()
+                    }
                 }
             }
             else -> Column(Modifier.fillMaxSize()) {
@@ -505,6 +516,7 @@ fun ScopeScreen(vm: AppViewModel) {
 private fun QuickControls(vm: AppViewModel, s: ScopeSettings?, p: ProcessedFrame?, stacked: Boolean, modifier: Modifier = Modifier) {
     val e = vm.engine.value ?: return
     val set = s ?: return
+    val view by vm.view.collectAsState()
     val gap = Arrangement.spacedBy(6.dp)
 
     @Composable
@@ -514,8 +526,8 @@ private fun QuickControls(vm: AppViewModel, s: ScopeSettings?, p: ProcessedFrame
         QuickCard("CH$ch", color, m.testTag("quick-ch$ch"), action = {
             Switch(checked = c.enabled, onCheckedChange = { e.setChannelEnabled(ch, it) }, modifier = Modifier.semantics { contentDescription = "Channel $ch on" })
         }) {
-            QuickStep("V/div", Units.format(c.scale, "V"), color, { e.stepChannelScale(ch, -1) }, { e.stepChannelScale(ch, +1) })
-            QuickStep("Position", Units.format(c.offset, "V"), color, { e.setChannelOffset(ch, c.offset - c.scale / 5) }, { e.setChannelOffset(ch, c.offset + c.scale / 5) })
+            QuickStep((view.sensors[ch]?.unit ?: "V") + "/div", view.quantity(ch, c.scale), color, { e.stepChannelScale(ch, -1) }, { e.stepChannelScale(ch, +1) })
+            QuickStep("Position", view.quantity(ch, c.offset), color, { e.setChannelOffset(ch, c.offset - c.scale / 5) }, { e.setChannelOffset(ch, c.offset + c.scale / 5) }, repeat = true)
         }
     }
 
@@ -534,7 +546,7 @@ private fun QuickControls(vm: AppViewModel, s: ScopeSettings?, p: ProcessedFrame
                 if (set.triggerMode.startsWith("EDGE", ignoreCase = true)) e.setTriggerSlope(!set.triggerRising) else e.setTriggerPolarity(!set.triggerRising)
             }
         }) {
-            QuickStep("Level", Units.format(set.triggerLevel, "V"), Palette.trigger, { e.setTriggerLevel((set.triggerLevel ?: 0.0) - scale / 5) }, { e.setTriggerLevel((set.triggerLevel ?: 0.0) + scale / 5) })
+            QuickStep("Level", Units.format(set.triggerLevel, "V"), Palette.trigger, { e.setTriggerLevel((set.triggerLevel ?: 0.0) - scale / 5) }, { e.setTriggerLevel((set.triggerLevel ?: 0.0) + scale / 5) }, repeat = true)
             Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
                 CompactButton("Level 50%", Palette.text, filled = false) {
                     val m1 = p?.measurements?.get(src)
@@ -594,14 +606,14 @@ private fun QuickCard(title: String, color: Color, modifier: Modifier, action: @
 
 /** A value between two buttons, narrow enough for two next to each other in the front panel. */
 @Composable
-private fun QuickStep(label: String, value: String, color: Color, onMinus: () -> Unit, onPlus: () -> Unit, minusLabel: String = "$label down", plusLabel: String = "$label up") {
+private fun QuickStep(label: String, value: String, color: Color, onMinus: () -> Unit, onPlus: () -> Unit, minusLabel: String = "$label down", plusLabel: String = "$label up", repeat: Boolean = false) {
     Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-        CompactButton(" − ", Palette.text, filled = false, label = minusLabel, onClick = onMinus)
+        CompactButton(" − ", Palette.text, filled = false, label = minusLabel, repeat = repeat, onClick = onMinus)
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(label, color = Palette.textDim, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
             Text(value, color = color, fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 17.sp, maxLines = 1, softWrap = false)
         }
-        CompactButton(" + ", Palette.text, filled = false, label = plusLabel, onClick = onPlus)
+        CompactButton(" + ", Palette.text, filled = false, label = plusLabel, repeat = repeat, onClick = onPlus)
     }
 }
 
