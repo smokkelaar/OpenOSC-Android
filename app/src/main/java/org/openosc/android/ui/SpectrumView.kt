@@ -31,6 +31,7 @@ fun SpectrumView(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current.density
+    val plotText = LocalScreen.current.plotText
     val line = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE } }
     val grid = remember { Paint().apply { style = Paint.Style.STROKE } }
     val text = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE } }
@@ -39,7 +40,7 @@ fun SpectrumView(
         val h = size.height
         drawIntoCanvas { c ->
             val nc = c.nativeCanvas
-            text.textSize = 10.5f * density
+            text.textSize = 10.5f * density * plotText
             grid.color = Palette.grid.toArgb()
             grid.strokeWidth = 1f
             nc.drawRect(0f, 0f, w, h, grid)

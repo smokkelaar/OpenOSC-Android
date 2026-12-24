@@ -5,7 +5,6 @@ package org.openosc.android.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +17,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -34,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -106,14 +108,15 @@ fun ActionButton(text: String, color: Color = Palette.accent, onClick: () -> Uni
 
 /**
  * A narrow button for crowded rows (the scope's transport row): no Material minimum width,
- * tight padding, one line.
+ * tight padding, one line. [label] is what TalkBack says for a button that shows only a sign.
  */
 @Composable
-fun CompactButton(text: String, color: Color = Palette.accent, filled: Boolean = true, onClick: () -> Unit) {
+fun CompactButton(text: String, color: Color = Palette.accent, filled: Boolean = true, label: String? = null, onClick: () -> Unit) {
     val shape = RoundedCornerShape(18.dp)
     val base = Modifier.height(36.dp).clip(shape)
     val styled = if (filled) base.background(Palette.surfaceHigh, shape) else base.border(1.dp, Palette.gridStrong, shape)
-    Box(styled.clickable(onClick = onClick).padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
+    val spoken = if (label != null) Modifier.semantics { contentDescription = label } else Modifier
+    Box(styled.clickable(onClick = onClick).then(spoken).padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
         Text(text, color = color, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, softWrap = false)
     }
 }

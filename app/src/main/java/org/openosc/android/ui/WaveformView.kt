@@ -106,6 +106,7 @@ fun WaveformView(
     markSelected: Int = -1,
 ) {
     val density = LocalDensity.current.density
+    val plotText = LocalScreen.current.plotText
     val persistence = remember { Persistence() }
     val buffers = remember { Buffers() }
     val tracePaint = remember {
@@ -258,7 +259,7 @@ fun WaveformView(
             }
 
             // ---------------- markers: channel zero levels, trigger point and level
-            textPaint.textSize = 11f * density
+            textPaint.textSize = 11f * density * plotText
             settings?.let { s ->
                 for (ch in 1..2) {
                     if (!s.channel(ch).enabled) continue
@@ -317,9 +318,9 @@ fun WaveformView(
             // ---------------- decoded protocol lane
             val decoded = processed?.decoded.orEmpty()
             if (decoded.isNotEmpty()) {
-                val laneH = 18f * density
+                val laneH = 18f * density * plotText
                 val top = h - laneH - 2 * density
-                textPaint.textSize = 11f * density
+                textPaint.textSize = 11f * density * plotText
                 // Bus frames (CAN, LIN) read as hex; serial text as characters.
                 val hexBytes = decoded.any { it.kind == DecodedKind.ID }
                 for (d in decoded) {
@@ -388,8 +389,8 @@ fun WaveformView(
                 }
                 gridPaint.pathEffect = null
                 gridPaint.strokeWidth = 1f
-                textPaint.textSize = 11.5f * density
-                val lh = 14f * density
+                textPaint.textSize = 11.5f * density * plotText
+                val lh = 14f * density * plotText
                 val boxW = lines.maxOfOrNull { textPaint.measureText(it) }?.plus(12 * density) ?: 0f
                 fillPaint.color = Palette.background.copy(alpha = 0.78f).toArgb()
                 nc.drawRoundRect(24 * density, 6 * density, 24 * density + boxW, 10 * density + lh * lines.size, 6 * density, 6 * density, fillPaint)
@@ -398,7 +399,7 @@ fun WaveformView(
             }
 
             if (processed == null) {
-                textPaint.textSize = 14f * density
+                textPaint.textSize = 14f * density * plotText
                 textPaint.color = Palette.textDim.toArgb()
                 val msg = if (triggerState == "WAIT") "Waiting for trigger…" else "Waiting for data…"
                 nc.drawText(msg, w / 2 - textPaint.measureText(msg) / 2, h / 2 - 12 * density, textPaint)

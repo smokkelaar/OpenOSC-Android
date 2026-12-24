@@ -48,6 +48,7 @@ private val RAMP: IntArray by lazy {
 @Composable
 fun WaterfallView(waterfall: Waterfall, version: Long, rangeDb: Float = 80f, modifier: Modifier = Modifier) {
     val density = LocalDensity.current.density
+    val plotText = LocalScreen.current.plotText
     val text = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE } }
     val grid = remember { Paint().apply { style = Paint.Style.STROKE } }
     val bmpPaint = remember { Paint(Paint.FILTER_BITMAP_FLAG) }
@@ -74,7 +75,7 @@ fun WaterfallView(waterfall: Waterfall, version: Long, rangeDb: Float = 80f, mod
         val h = size.height
         drawIntoCanvas { c ->
             val nc = c.nativeCanvas
-            text.textSize = 10.5f * density
+            text.textSize = 10.5f * density * plotText
             grid.color = Palette.grid.toArgb()
             nc.drawRect(0f, 0f, w, h, grid)
             if (image == null) {

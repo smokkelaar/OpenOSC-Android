@@ -60,18 +60,28 @@ import java.time.OffsetDateTime
 
 @Composable
 fun ToolsScreen(vm: AppViewModel) {
-    Column(Modifier.fillMaxSize().background(Palette.background).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ScreenHeader("Tools", vm)
-        DeviceCard(vm)
-        TestProcedureCard(vm)
-        LiveShareCard(vm)
-        HelpCard()
-        ScreenshotCard(vm)
-        FilesCard(vm)
-        BackupCard(vm)
-        ExportCard(vm)
-        ConsoleCard(vm)
-    }
+    AdaptivePanes(
+        listOf(
+            {
+                ScreenHeader("Tools", vm)
+                DeviceCard(vm)
+                TestProcedureCard(vm)
+                LiveShareCard(vm)
+                HelpCard()
+            },
+            {
+                ScreenshotCard(vm)
+                FilesCard(vm)
+                BackupCard(vm)
+            },
+            {
+                ExportCard(vm)
+                ConsoleCard(vm)
+            },
+        ),
+        spacing = 10.dp,
+        modifier = Modifier.background(Palette.background),
+    )
 }
 
 @Composable
@@ -481,7 +491,7 @@ private fun HelpCard() {
                 "Cursors: turn them on under Cursors, then drag the lines.",
                 "STOP fetches the whole record; the strip above the plot shows where you are in it.",
                 "History & mask: slide back through the last 100 frames, or let every frame be checked against REF.",
-                "Rotate the phone for a wide plot with the controls beside it.",
+                "Turn the phone on its side for a wide plot; on a tablet the channel and trigger controls stay beside it.",
             )) {
                 Text("• $line", color = Palette.text, fontSize = 13.sp)
             }

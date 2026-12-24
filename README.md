@@ -67,7 +67,11 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Eye diagram of serial signals: two-bit slices on a clock recovered from the edges, with
   persistence, eye height and width and the edge jitter.
 - Save or share a picture of the plot, with a footer listing the settings, measurements,
-  signal guess and the verdict of a guided check (a record of a repair); landscape layout with the controls beside the plot.
+  signal guess and the verdict of a guided check (a record of a repair); landscape layout.
+- Made for tablets, foldables and split screen too: on a wide window the tabs move to the side
+  and a front panel stays beside the trace, with V/div and position of both channels, the
+  trigger and the generator; the other screens use two or three columns. A phone on its side
+  gives its whole width to the trace.
 - Cursors in time and voltage, with absolute values, Δ and 1/Δt.
 - A signal guess with hints (sine, square, PWM, noise, clipping, …).
 - Guided checks: one tap sets the scope up and every frame gets a plain verdict:

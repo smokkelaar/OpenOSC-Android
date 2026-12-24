@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -14,9 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -29,8 +28,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -67,7 +68,11 @@ fun MeterScreen(vm: AppViewModel) {
     val fn = r?.function
     val unit = fn?.unit ?: ""
 
-    Column(Modifier.fillMaxSize().background(Palette.background).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val screen = LocalScreen.current
+    val columns = screen.columns.coerceAtMost(2)
+
+    // The reading and its trend; on a wide window they stay in view while the other column scrolls.
+    val readingPane: @Composable () -> Unit = {
         ScreenHeader("Multimeter", vm)
         val parallel by vm.meterParallel.collectAsState()
         val safe by vm.safeConnect.collectAsState()
@@ -107,17 +112,13 @@ fun MeterScreen(vm: AppViewModel) {
                 if (mv.hold) Tag("HOLD", Palette.warn, Modifier.padding(start = 6.dp))
                 if (opts.logging) Tag("LOG ${log.size}", Palette.bad, Modifier.padding(start = 6.dp))
             }
-            Text(
+            BigReading(
                 when {
                     r == null -> "--"
                     r.overload && !mv.hold -> "OL"
                     else -> Units.format(mv.display, unit, 5)
                 },
                 color = if (mv.hold) Palette.warn else Palette.ok,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 52.sp,
-                modifier = Modifier.padding(vertical = 6.dp),
             )
             val cv = r?.value
             if (fn == MeterFunction.CONT && cv != null) {
@@ -139,7 +140,7 @@ fun MeterScreen(vm: AppViewModel) {
                 StatText("n", s.count.toString())
             }
         }
-        if (mv.trend.size >= 2) TrendChart(mv.trend, unit, Modifier.fillMaxWidth().height(120.dp))
+        if (mv.trend.size >= 2) TrendChart(mv.trend, unit, Modifier.fillMaxWidth().height(if (screen.large) 220.dp else 120.dp))
 
         FlowRow {
             ActionButton("AUTO") { m.autoRange() }
@@ -160,6 +161,9 @@ fun MeterScreen(vm: AppViewModel) {
             ChoiceRow("Thermocouple", listOf("K", "J", "T", "E", "N", "R", "S", "B"), tc ?: "K", { "Type $it" }, Palette.ok) { m.setThermocouple(it) }
         }
 
+    }
+
+    val toolsPane: @Composable () -> Unit = {
         SectionTitle("Hands-free")
         ChoiceRow("Speak the reading", SpeakMode.entries, opts.speak, { it.label }) { s -> vm.assistant.update { it.copy(speak = s) } }
         SwitchRow("Auto-capture settled readings (beep, vibrate and speak each test point)", opts.autoCapture) { v -> vm.assistant.update { it.copy(autoCapture = v) } }
@@ -211,6 +215,18 @@ fun MeterScreen(vm: AppViewModel) {
             }
         }
         note?.let { Text(it, color = Palette.textDim, fontSize = 12.sp) }
+    }
+
+    AdaptivePanes(listOf(readingPane, toolsPane), columns, modifier = Modifier.background(Palette.background))
+}
+
+/** The reading as large as the column allows for ten characters ("-3.2985 mV"). */
+@Composable
+private fun BigReading(text: String, color: Color) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+        // A monospace character is 0.6 em wide. In dp, so a large system font can't push it out.
+        val size = with(LocalDensity.current) { (maxWidth / (maxOf(10, text.length) * 0.61f)).coerceIn(24.dp, 96.dp).toSp() }
+        Text(text, color = color, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = size, lineHeight = size * 1.15f, maxLines = 1, softWrap = false)
     }
 }
 

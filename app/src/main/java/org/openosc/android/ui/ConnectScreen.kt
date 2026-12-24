@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -18,11 +19,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -63,10 +63,7 @@ fun ConnectScreen(vm: AppViewModel) {
         shareNote = shareBytes(context, "openosc-log-${stamp()}.txt", "text/plain", vm.logReport().toByteArray())
     }
 
-    Column(
-        Modifier.fillMaxSize().background(Palette.background).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
+    val cablePane: @Composable () -> Unit = {
         Text("OpenOSC", style = MaterialTheme.typography.headlineMedium, color = Palette.text, fontWeight = FontWeight.Bold)
         Text(
             "Scope, multimeter and generator of a ZT703S or ZT706S running OpenOSC firmware, with the phone doing the heavy lifting.",
@@ -122,6 +119,9 @@ fun ConnectScreen(vm: AppViewModel) {
             )
         }
 
+    }
+
+    val wirelessPane: @Composable () -> Unit = {
         Card("Wi-Fi (wireless module)") {
             Text(
                 "Join the meter's access point, or the same network, and connect to its SCPI port 5025. A PC running the firmware emulator works the same way (address:port).",
@@ -159,6 +159,15 @@ fun ConnectScreen(vm: AppViewModel) {
             "Version ${BuildConfig.VERSION_NAME} · native DSP ${if (Analysis.available) "active" else "not loaded"}",
             color = Palette.textDim,
             fontSize = 12.sp,
+        )
+    }
+
+    Box(Modifier.fillMaxSize().background(Palette.background).safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+        AdaptivePanes(
+            listOf(cablePane, wirelessPane),
+            LocalScreen.current.columns.coerceAtMost(2),
+            spacing = 14.dp,
+            modifier = Modifier.widthIn(max = 1100.dp).padding(horizontal = 8.dp),
         )
     }
 }
