@@ -305,9 +305,9 @@ fun ScopeScreen(vm: AppViewModel) {
     }
 
     @Composable
-    fun PlotArea(m: Modifier) {
+    fun PlotArea(m: Modifier, tight: Boolean) {
         Column(m) {
-            StatusBar(s, st, stats.framesPerSecond, rolling, stopped && localWindow != null, processed?.etsCoverage)
+            if (!tight) StatusBar(s, st, stats.framesPerSecond, rolling, stopped && localWindow != null, processed?.etsCoverage)
             if (historyIndex != null || (maskOn.enabled && maskStats.tested > 0)) {
                 Row(Modifier.fillMaxWidth().background(Palette.surfaceHigh).padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     historyIndex?.let { i ->
@@ -321,7 +321,7 @@ fun ScopeScreen(vm: AppViewModel) {
                     }
                 }
             }
-            if (view.showOverview && overview != null) {
+            if (view.showOverview && !tight && overview != null) {
                 OverviewStrip(
                     overview = overview,
                     window = window,
@@ -336,7 +336,7 @@ fun ScopeScreen(vm: AppViewModel) {
                 val fftOn = processing.fftChannel != 0
                 // With an open panel or on a phone on its side little height is left: then the
                 // spectrum goes beside the trace and the labels over it are kept short.
-                val low = maxHeight < 330.dp && (short || maxWidth >= 480.dp)
+                val low = maxHeight < 330.dp && (short || maxWidth >= 480.dp) || maxHeight < 230.dp
                 if (low && fftOn) {
                     Row(Modifier.fillMaxSize()) {
                         Wave(Modifier.weight(1f).fillMaxHeight(), low = true, values = this@BoxWithConstraints.maxWidth >= 760.dp)
@@ -349,8 +349,12 @@ fun ScopeScreen(vm: AppViewModel) {
                     val share = maxHeight * (if (waterfallOn) 0.28f else 0.42f)
                     val spectrumHeight = minOf(share, if (win.large) (win.height * 0.25f).coerceIn(150.dp, 320.dp) else 150.dp)
                     val waterfallHeight = minOf(share, if (win.large) (win.height * 0.2f).coerceIn(130.dp, 280.dp) else 130.dp)
+                    // On a narrow window the values wrap over more lines, which would cover a low trace.
+                    val narrow = maxWidth < 480.dp
+                    val brief = low || (fftOn && narrow && maxHeight < 440.dp)
+                    val values = !tight && !(narrow && maxHeight < 150.dp)
                     Column(Modifier.fillMaxSize()) {
-                        Wave(Modifier.weight(1f).fillMaxWidth(), low, values = true)
+                        Wave(Modifier.weight(1f).fillMaxWidth(), brief, values)
                         if (fftOn) Spectra(Modifier.fillMaxWidth().height(spectrumHeight), Modifier.fillMaxWidth().height(waterfallHeight))
                     }
                 }
@@ -428,7 +432,10 @@ fun ScopeScreen(vm: AppViewModel) {
     }
 
     // Both keep their state (scroll position, typed text, afterglow) when the window turns or folds.
-    val plot = rememberMovable { PlotArea(Modifier.fillMaxSize()) }
+    val plot = rememberMovable {
+        // In a small split-screen window with a panel open, the trace gets what little height is left.
+        BoxWithConstraints(Modifier.fillMaxSize()) { PlotArea(Modifier.fillMaxSize(), tight = maxHeight < 170.dp) }
+    }
     val panels = rememberMovable { Panels(Modifier.fillMaxWidth()) }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Palette.background)) {
@@ -674,6 +681,10 @@ private fun MeasurementBar(p: ProcessedFrame?, selected: List<Measurement>, shor
 @Composable
 private fun TransportRow(vm: AppViewModel, s: ScopeSettings?, st: ScopeStatus?, stopped: Boolean, modifier: Modifier, timeBase: Boolean = true, onSnapshot: (Boolean) -> Unit) {
     val e = vm.engine.value ?: return
+    // Closer together on a narrow phone (360 dp), so that everything stays on one line there.
+    val narrow = LocalScreen.current.width < 390.dp
+    val pad = if (narrow) 7.dp else 9.dp
+    val gap = if (narrow) 4.dp else 5.dp
     // Two groups, so that a narrow column puts the time base on a line of its own instead of
     // squeezing its last button away.
     FlowRow(
@@ -682,22 +693,22 @@ private fun TransportRow(vm: AppViewModel, s: ScopeSettings?, st: ScopeStatus?, 
         verticalArrangement = Arrangement.spacedBy(6.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.padding(end = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            CompactButton(if (stopped) "RUN" else "STOP", if (stopped) Palette.ok else Palette.bad) { if (stopped) e.run() else e.stopAcquisition() }
-            CompactButton("SINGLE", if (st?.sweep == Sweep.SINGLE) Palette.warn else Palette.accent) { e.single() }
+        Row(Modifier.padding(end = gap), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+            CompactButton(if (stopped) "RUN" else "STOP", if (stopped) Palette.ok else Palette.bad, padding = pad) { if (stopped) e.run() else e.stopAcquisition() }
+            CompactButton("SINGLE", if (st?.sweep == Sweep.SINGLE) Palette.warn else Palette.accent, padding = pad) { e.single() }
             val autoRunning by e.autoSetupRunning.collectAsState()
-            CompactButton(if (autoRunning) "AUTO…" else "AUTO", if (autoRunning) Palette.warn else Palette.accent) { if (!autoRunning) e.autoSetup() }
+            CompactButton(if (autoRunning) "AUTO…" else "AUTO", if (autoRunning) Palette.warn else Palette.accent, padding = pad) { if (!autoRunning) e.autoSetup() }
             Box {
                 var menu by remember { mutableStateOf(false) }
-                CompactButton("PNG", Palette.text, filled = false) { menu = true }
+                CompactButton("PNG", Palette.text, filled = false, padding = pad) { menu = true }
                 androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     androidx.compose.material3.DropdownMenuItem(text = { Text("Save picture") }, onClick = { menu = false; onSnapshot(false) })
                     androidx.compose.material3.DropdownMenuItem(text = { Text("Share picture") }, onClick = { menu = false; onSnapshot(true) })
                 }
             }
         }
-        if (timeBase) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            CompactButton(" − ", Palette.text, filled = false, label = "Slower time base") { e.stepTimeScale(+1) }
+        if (timeBase) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+            CompactButton(" − ", Palette.text, filled = false, label = "Slower time base", padding = pad) { e.stepTimeScale(+1) }
             Text(
                 s?.let { Units.format(it.timeScale, "s", 3) } ?: "--",
                 fontFamily = FontFamily.Monospace,
@@ -706,7 +717,7 @@ private fun TransportRow(vm: AppViewModel, s: ScopeSettings?, st: ScopeStatus?, 
                 maxLines = 1,
                 softWrap = false,
             )
-            CompactButton(" + ", Palette.text, filled = false, label = "Faster time base") { e.stepTimeScale(-1) }
+            CompactButton(" + ", Palette.text, filled = false, label = "Faster time base", padding = pad) { e.stepTimeScale(-1) }
         }
     }
 }

@@ -77,7 +77,7 @@ internal fun TimingPanel(vm: AppViewModel, p: ProcessedFrame?, stopped: Boolean,
             )
         } else {
             Text(r.summary, color = Palette.text, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.testTag("timing-summary"))
-            TimingChart(r, plot, Modifier.fillMaxWidth().height(130.dp).padding(top = 4.dp))
+            TimingChart(r, plot, Modifier.fillMaxWidth().height(LocalScreen.current.chart(130.dp)).padding(top = 4.dp))
             val lines = listOf(
                 "Frequency" to "${Units.format(r.frequency, "Hz", 8)} ±%.2g ppm  (%d edges)".format(r.frequencySigma / r.frequency * 1e6, r.edges.size),
                 "Period jitter" to "${Units.format(r.periodRms, "s", 3)} rms, ${Units.format(r.periodPkPk, "s", 3)} pk-pk",

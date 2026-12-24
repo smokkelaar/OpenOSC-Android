@@ -97,9 +97,9 @@ fun EyePanel(vm: AppViewModel, p: ProcessedFrame?, onClose: () -> Unit) {
 
     Panel("Eye diagram", onClose) {
         // The picture and its numbers first, so they stay in view in the short panel.
-        Box(Modifier.fillMaxWidth().height(170.dp).background(Palette.background, RoundedCornerShape(8.dp))) {
+        Box(Modifier.fillMaxWidth().height(LocalScreen.current.chart(170.dp)).background(Palette.background, RoundedCornerShape(8.dp))) {
             val img = image
-            Canvas(Modifier.fillMaxWidth().height(170.dp)) {
+            Canvas(Modifier.fillMaxWidth().height(LocalScreen.current.chart(170.dp))) {
                 if (img != null) {
                     drawImage(img, srcOffset = IntOffset.Zero, srcSize = IntSize(img.width, img.height), dstSize = IntSize(size.width.toInt(), size.height.toInt()), filterQuality = FilterQuality.Low)
                 }

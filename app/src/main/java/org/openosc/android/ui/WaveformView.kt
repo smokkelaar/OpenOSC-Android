@@ -295,7 +295,7 @@ fun WaveformView(
             settings?.let { s ->
                 for (ch in 1..2) {
                     if (!s.channel(ch).enabled) continue
-                    val y = yOf(ch, 0.0).coerceIn(8 * density, h - 8 * density)
+                    val y = keepInside(yOf(ch, 0.0), 8 * density, h)
                     fillPaint.color = Palette.channel(ch).toArgb()
                     val path = android.graphics.Path().apply {
                         moveTo(0f, y - 7 * density)
@@ -331,7 +331,7 @@ fun WaveformView(
                     nc.drawPath(p, fillPaint)
                 }
                 s.triggerLevel?.let { lv ->
-                    val y = yOf(s.triggerSource, lv).coerceIn(6 * density, h - 6 * density)
+                    val y = keepInside(yOf(s.triggerSource, lv), 6 * density, h)
                     fillPaint.color = Palette.channel(s.triggerSource).toArgb()
                     val p = android.graphics.Path().apply {
                         moveTo(w, y - 7 * density)
@@ -575,3 +575,6 @@ private inline fun envelope(
     }
     return k
 }
+
+/** [y] at least [margin] away from both edges of a plot of height [h]; the middle when the plot is too low for that. */
+internal fun keepInside(y: Float, margin: Float, h: Float): Float = if (h < 2 * margin) h / 2 else y.coerceIn(margin, h - margin)

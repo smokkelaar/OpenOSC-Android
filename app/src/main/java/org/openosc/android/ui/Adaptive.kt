@@ -45,6 +45,9 @@ data class Screen(val width: Dp, val height: Dp) {
     /** Factor for text drawn on the plots. */
     val plotText: Float get() = if (large) 1.2f else 1f
 
+    /** Height of a chart inside a panel or a column: [base] on a phone, more on a tablet. */
+    fun chart(base: Dp): Dp = if (large) base * 1.35f else base
+
     /** Columns of at least a phone's width that fit next to each other. */
     val columns: Int get() = ((width - if (rail) RAIL_WIDTH else 0.dp) / 360.dp).toInt().coerceIn(1, 3)
 
