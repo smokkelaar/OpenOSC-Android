@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -35,6 +36,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
+import kotlin.math.roundToInt
 
 /**
  * Every tab in demo mode on the window sizes that are not an upright phone: a tablet both
@@ -128,6 +130,28 @@ abstract class LargeScreenshotTour(private val size: String) {
         check(vm.activeTab.value == "SCOPE") { "on ${vm.activeTab.value}" }
     }
 
+    /** Holding a position button keeps stepping, a tap makes one step. */
+    private fun checkHeldButton() {
+        val e = vm.engine.value!!
+        val plus = compose.onAllNodesWithContentDescription("Position up")
+        if (plus.fetchSemanticsNodes().isEmpty()) return // the phone layout has no knobs
+        fun steps() = (e.settings.value!!.channel(1).let { it.offset / (it.scale / 5) }).roundToInt()
+        val start = steps()
+        plus[0].performClick()
+        settle(600)
+        check(steps() == start + 1) { "a tap went from $start to ${steps()}" }
+        plus[0].performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(1500)
+        plus[0].performTouchInput { up() }
+        settle(400)
+        val held = steps()
+        check(held >= start + 4) { "holding went from ${start + 1} to $held" }
+        settle(600)
+        check(steps() == held) { "still stepping after the release" }
+        e.setChannelOffset(1, 0.0)
+        settle(400)
+    }
+
     /** A stopped record: the wheel zooms into it, a drag pans it, a double-tap leaves the zoom. */
     private fun checkStoppedGestures() {
         val e = vm.engine.value!!
@@ -164,6 +188,7 @@ abstract class LargeScreenshotTour(private val size: String) {
         shot("$size-1-scope")
         checkTimeBase()
         checkMouseAndKeyboard()
+        checkHeldButton()
         checkStoppedGestures()
         tap("Measure")
         vm.updateView { it.copy(measurements = listOf(Measurement.FREQ, Measurement.VPP, Measurement.RMS, Measurement.RISE)) }
@@ -210,3 +235,6 @@ class FoldableScreenshotTour : LargeScreenshotTour("62-foldable")
 
 @Config(sdk = [35], qualifiers = "w860dp-h400dp-land-xhdpi")
 class PhoneLandscapeScreenshotTour : LargeScreenshotTour("63-phone-land")
+
+@Config(sdk = [35], qualifiers = "w1720dp-h960dp-land-mdpi")
+class DesktopScreenshotTour : LargeScreenshotTour("66-desktop")
