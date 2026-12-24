@@ -229,13 +229,14 @@ class FrameProcessor {
         val native = Analysis.available
         if (o.averaging <= 1) resetAveraging() else accCount = minOf(accCount + 1, o.averaging)
         for (t in frame.traces) {
-            var min = t.min
-            var max = t.max
+            // With the means of the meter the trace is one fine line; without, the band of min and max.
+            var min = t.mean ?: t.min
+            var max = if (t.mean != null) null else t.max
             if (o.averaging > 1 && native) {
                 val key = Triple(t.count, t.dt, t.t0)
                 val prevKey = accKey[t.channel]
                 val prev = acc[t.channel]
-                if (prev == null || prevKey == null || prevKey.first != key.first ||
+                if (prev == null || prevKey == null || prevKey.first != key.first || (prev.second == null) != (max == null) ||
                     abs(prevKey.second - key.second) > 1e-15 || abs(prevKey.third - key.third) > 0.5 * t.dt
                 ) {
                     acc[t.channel] = min.copyOf() to max?.copyOf()

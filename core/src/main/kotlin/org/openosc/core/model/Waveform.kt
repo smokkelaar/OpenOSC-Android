@@ -4,7 +4,7 @@ package org.openosc.core.model
  * WAV:PRE? scaling of one channel: `format,type,points,count,xinc,xorig,xref,yinc,yorig,yref`.
  *
  * type 0 sends one byte per point; type 1 (peak mode) sends a min and a max byte per bucket and
- * [points] counts buckets. Volts = (code - yorg - yref) * yinc. Time of point i = xorig + i*xinc,
+ * [points] counts buckets; type 2 (firmware 0.24) adds the bucket's mean in codes × 256. Volts = (code - yorg - yref) * yinc. Time of point i = xorig + i*xinc,
  * relative to the trigger.
  */
 data class Preamble(
@@ -19,7 +19,14 @@ data class Preamble(
     val yorg: Double,
     val yref: Double,
 ) {
-    val isPeak: Boolean get() = type == 1
+    val isPeak: Boolean get() = type == 1 || type == 2
+
+    /** Bytes per point on the wire. */
+    val bytesPerPoint: Int get() = when (type) {
+        1 -> 2
+        2 -> 4
+        else -> 1
+    }
 
     /** Volts per division (the meter has 80/3 codes per division). */
     val voltsPerDiv: Double get() = yinc * CODES_PER_DIV
@@ -56,13 +63,14 @@ data class Preamble(
     }
 }
 
-/** One channel of a frame, in volts. [max] is set for peak (min/max) data. */
+/** One channel of a frame, in volts. [max] is set for peak (min/max) data, [mean] when the meter averaged each bucket too. */
 class Trace(
     /** Channel as the meter's screen names it, 1 or 2 (the input, unless Swap CH1/CH2 is on). */
     val channel: Int,
     val pre: Preamble,
     val min: FloatArray,
     val max: FloatArray?,
+    val mean: FloatArray? = null,
 ) {
     val count: Int get() = min.size
     val isPeak: Boolean get() = max != null

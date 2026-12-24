@@ -373,6 +373,13 @@ class ScreenshotTour {
         org.junit.Assert.assertEquals(1.0, vpp, 0.15)
         vm.updateProcessing { it.copy(channelFilters = emptyMap()) }
         vm.updateView { it.copy(cursors = CursorMode.OFF, sensors = emptyMap()) }
+        // High definition: the trace becomes one line of means.
+        compose.onNodeWithText("Display").performScrollTo().performClick()
+        vm.updateView { it.copy(hd = true, resolution = 1024) }
+        waitFor(8000, "a frame of means") { vm.processed.value?.traces?.get(1)?.max == null && vm.processed.value?.source?.traces?.all { it.mean != null } == true }
+        compose.onNodeWithText("High definition", substring = true).performScrollTo()
+        shot("09-scope-hd")
+        vm.updateView { it.copy(hd = false, resolution = 4096) }
     }
 
     @Test

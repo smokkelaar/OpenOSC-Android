@@ -1213,6 +1213,11 @@ private fun DisplayPanel(vm: AppViewModel, onClose: () -> Unit) {
             )
         }
         ChoiceRow("Points per channel", listOf(1024, 4096, 16384, 65536), view.resolution, { if (it >= 1024) "${it / 1024}K" else "$it" }) { n -> vm.updateView { it.copy(resolution = n) } }
+        val hdAvailable = engineNow?.hdAvailable?.collectAsState()?.value == true
+        if (hdAvailable) {
+            SwitchRow("High definition: every point is the mean of its samples", view.hd) { v -> vm.updateView { it.copy(hd = v) } }
+            if (view.hd) Text("Less noise and finer steps than 8 bits when a point stands for many samples. Narrow glitches disappear in the mean.", color = Palette.textDim, fontSize = 12.sp)
+        }
         SwitchRow("Record overview strip", view.showOverview) { v -> vm.updateView { it.copy(showOverview = v) } }
         SwitchRow("Controls on the left (on a tablet or a phone on its side)", view.controlsLeft) { v -> vm.updateView { it.copy(controlsLeft = v) } }
         SwitchRow("Signal hints", view.showInsight) { v -> vm.updateView { it.copy(showInsight = v) } }

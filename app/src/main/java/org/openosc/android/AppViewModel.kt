@@ -95,6 +95,8 @@ data class ViewOptions(
     val sensors: Map<Int, ChannelSensor> = emptyMap(),
     /** The controls beside the trace on the left, on a wide window. */
     val controlsLeft: Boolean = false,
+    /** Points as the mean of all samples behind them, where the meter can send it. */
+    val hd: Boolean = false,
 )
 
 /** A keyboard shortcut for the system's list of shortcuts (Meta + /). */
@@ -620,6 +622,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 scope.launch { session.errors.collect { appendLog("! $it") } }
                 val engine = ScopeEngine(session, scope)
                 engine.pointsCap = view.value.resolution
+                engine.hd = view.value.hd
                 if (transport is BleTransport) {
                     // Bluetooth LE moves a few kB/s: small frames, a modest record fetch, no overview.
                     engine.pointsCap = 512
@@ -720,6 +723,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (_session.value?.description?.startsWith("Bluetooth") != true) _engine.value?.pointsCap = v.resolution
             prefs.edit().putInt("resolution", v.resolution).apply()
         }
+        if (v.hd != old.hd) _engine.value?.hd = v.hd
         if (v.sinc != old.sinc) prefs.edit().putBoolean("sinc", v.sinc).apply()
         saveView(v)
     }
@@ -764,6 +768,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             showOverview = prefs.getBoolean("showOverview", d.showOverview),
             showInsight = prefs.getBoolean("showInsight", d.showInsight),
             controlsLeft = prefs.getBoolean("controlsLeft", d.controlsLeft),
+            hd = prefs.getBoolean("hd", d.hd),
             meterOverlay = prefs.getBoolean("meterOverlay", d.meterOverlay),
             sensors = (1..2).mapNotNull { ch -> ChannelSensor.decode(prefs.getString("sensor$ch", null))?.let { ch to it } }.toMap(),
         )
@@ -777,6 +782,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             .putBoolean("showOverview", v.showOverview)
             .putBoolean("showInsight", v.showInsight)
             .putBoolean("controlsLeft", v.controlsLeft)
+            .putBoolean("hd", v.hd)
             .putBoolean("meterOverlay", v.meterOverlay)
             .putString("sensor1", v.sensors[1]?.encode())
             .putString("sensor2", v.sensors[2]?.encode())
