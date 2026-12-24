@@ -442,8 +442,10 @@ fun ScopeScreen(vm: AppViewModel) {
             // and a panel beside it only while it is open.
             short && wide >= 600.dp -> Column(Modifier.fillMaxSize()) {
                 Row(Modifier.weight(1f)) {
+                    val open = panel != null
+                    if (open && view.controlsLeft) Box(Modifier.width(330.dp).fillMaxHeight()) { panels() }
                     Box(Modifier.weight(1f).fillMaxHeight()) { plot() }
-                    if (panel != null) Box(Modifier.width(330.dp).fillMaxHeight()) { panels() }
+                    if (open && !view.controlsLeft) Box(Modifier.width(330.dp).fillMaxHeight()) { panels() }
                 }
                 SnapNote()
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -454,8 +456,7 @@ fun ScopeScreen(vm: AppViewModel) {
             // A tablet: a front panel beside the plot, with the main controls always in reach.
             wide > high && wide >= 600.dp -> {
                 val dock = (wide * 0.3f).coerceIn(320.dp, 420.dp)
-                Row(Modifier.fillMaxSize()) {
-                    Box(Modifier.weight(1f).fillMaxHeight()) { plot() }
+                val controls = @Composable {
                     Column(Modifier.width(dock).fillMaxHeight()) {
                         TransportRow(vm, s, st, stopped, Modifier.fillMaxWidth(), timeBase = false, onSnapshot = ::snapshot)
                         SnapNote()
@@ -465,6 +466,11 @@ fun ScopeScreen(vm: AppViewModel) {
                         }
                         PanelChips(wrap = high >= 640.dp, Modifier.fillMaxWidth())
                     }
+                }
+                Row(Modifier.fillMaxSize()) {
+                    if (view.controlsLeft) controls()
+                    Box(Modifier.weight(1f).fillMaxHeight()) { plot() }
+                    if (!view.controlsLeft) controls()
                 }
             }
             else -> Column(Modifier.fillMaxSize()) {
@@ -1208,6 +1214,7 @@ private fun DisplayPanel(vm: AppViewModel, onClose: () -> Unit) {
         }
         ChoiceRow("Points per channel", listOf(1024, 4096, 16384, 65536), view.resolution, { if (it >= 1024) "${it / 1024}K" else "$it" }) { n -> vm.updateView { it.copy(resolution = n) } }
         SwitchRow("Record overview strip", view.showOverview) { v -> vm.updateView { it.copy(showOverview = v) } }
+        SwitchRow("Controls on the left (on a tablet or a phone on its side)", view.controlsLeft) { v -> vm.updateView { it.copy(controlsLeft = v) } }
         SwitchRow("Signal hints", view.showInsight) { v -> vm.updateView { it.copy(showInsight = v) } }
         SwitchRow("Multimeter reading on the scope", view.meterOverlay) { v -> vm.updateView { it.copy(meterOverlay = v) } }
         val volumeKeys by vm.volumeKeys.collectAsState()

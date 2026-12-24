@@ -79,7 +79,7 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
 - Made for tablets, foldables and split screen too: on a wide window the tabs move to the side
   and a front panel stays beside the trace, with V/div and position of both channels, the
   trigger and the generator; the other screens use two or three columns. A phone on its side
-  gives its whole width to the trace.
+  gives its whole width to the trace. The controls go on the left if you prefer.
 - Keyboard and mouse on a tablet or Chromebook: Space runs or stops, S single, + and − the
   time base, 1 and 2 with Page Up/Down the V/div, Ctrl+1 to 5 the tabs; the wheel zooms
   under the pointer.
@@ -193,7 +193,8 @@ firmware) over USB-C or Wi-Fi, so no desktop or extra hardware is needed.
   output level presets (ZT703S), duty, output.
 - Arbitrary waveforms: a library (harmonics, sinc, ECG-like heartbeat, damped sine, staircase,
   noise, …), drawing one period with a finger, or taking a period of what the scope shows
-  and playing it back on the generator.
+  and playing it back on the generator. It also sends a serial message over and over, to test
+  a UART receiver.
 - Component tester: the generator drives the part through a sense resistor, both channels
   watch it, and the phone draws the V–I curve and names the part with its value (resistor,
   capacitor with series R, coil, diode or LED with its forward voltage).

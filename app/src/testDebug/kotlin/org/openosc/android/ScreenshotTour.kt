@@ -453,6 +453,12 @@ class ScreenshotTour {
         compose.onNodeWithText("Arbitrary waveform").performScrollTo()
         settle(500)
         shot("21-generator-arb")
+        compose.onNodeWithText("Serial message").performScrollTo().performClick()
+        settle(500)
+        compose.onNodeWithTag("serial-message").performScrollTo()
+        shot("21-generator-serial")
+        compose.onNodeWithText("Load and play").performScrollTo().performClick()
+        waitFor(8000, "the message to play") { compose.onAllNodesWithText("Playing", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Component tester").performScrollTo()
         compose.onNodeWithText("Set up and start").performScrollTo().performClick()
         settle(4000)

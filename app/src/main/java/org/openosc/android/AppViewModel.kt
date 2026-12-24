@@ -93,6 +93,8 @@ data class ViewOptions(
     val xy: Boolean = false,
     /** Channels on a current clamp or another sensor, shown in its unit. */
     val sensors: Map<Int, ChannelSensor> = emptyMap(),
+    /** The controls beside the trace on the left, on a wide window. */
+    val controlsLeft: Boolean = false,
 )
 
 /** A keyboard shortcut for the system's list of shortcuts (Meta + /). */
@@ -761,6 +763,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             showMeasurements = prefs.getBoolean("showMeasurements", d.showMeasurements),
             showOverview = prefs.getBoolean("showOverview", d.showOverview),
             showInsight = prefs.getBoolean("showInsight", d.showInsight),
+            controlsLeft = prefs.getBoolean("controlsLeft", d.controlsLeft),
             meterOverlay = prefs.getBoolean("meterOverlay", d.meterOverlay),
             sensors = (1..2).mapNotNull { ch -> ChannelSensor.decode(prefs.getString("sensor$ch", null))?.let { ch to it } }.toMap(),
         )
@@ -773,6 +776,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             .putBoolean("showMeasurements", v.showMeasurements)
             .putBoolean("showOverview", v.showOverview)
             .putBoolean("showInsight", v.showInsight)
+            .putBoolean("controlsLeft", v.controlsLeft)
             .putBoolean("meterOverlay", v.meterOverlay)
             .putString("sensor1", v.sensors[1]?.encode())
             .putString("sensor2", v.sensors[2]?.encode())
