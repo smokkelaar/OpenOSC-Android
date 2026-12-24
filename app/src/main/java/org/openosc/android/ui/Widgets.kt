@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,12 +112,12 @@ fun ActionButton(text: String, color: Color = Palette.accent, onClick: () -> Uni
  * tight padding, one line. [label] is what TalkBack says for a button that shows only a sign.
  */
 @Composable
-fun CompactButton(text: String, color: Color = Palette.accent, filled: Boolean = true, label: String? = null, onClick: () -> Unit) {
+fun CompactButton(text: String, color: Color = Palette.accent, filled: Boolean = true, label: String? = null, padding: Dp = 9.dp, onClick: () -> Unit) {
     val shape = RoundedCornerShape(18.dp)
     val base = Modifier.height(36.dp).clip(shape)
     val styled = if (filled) base.background(Palette.surfaceHigh, shape) else base.border(1.dp, Palette.gridStrong, shape)
     val spoken = if (label != null) Modifier.semantics { contentDescription = label } else Modifier
-    Box(styled.clickable(onClick = onClick).then(spoken).padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
+    Box(styled.clickable(onClick = onClick).then(spoken).padding(horizontal = padding), contentAlignment = Alignment.Center) {
         Text(text, color = color, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, softWrap = false)
     }
 }

@@ -167,8 +167,8 @@ fun ComponentTester(vm: AppViewModel, g: GeneratorControl) {
 
 @Composable
 private fun CurvePlot(curve: Pair<FloatArray, FloatArray>?, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(220.dp).background(Palette.surfaceHigh, RoundedCornerShape(8.dp))) {
-        Canvas(Modifier.fillMaxWidth().height(220.dp).padding(8.dp)) {
+    Box(modifier.fillMaxWidth().height(LocalScreen.current.chart(220.dp)).background(Palette.surfaceHigh, RoundedCornerShape(8.dp))) {
+        Canvas(Modifier.fillMaxWidth().height(LocalScreen.current.chart(220.dp)).padding(8.dp)) {
             val (x, y) = curve ?: return@Canvas
             if (x.size < 2) return@Canvas
             var x0 = minOf(0f, x.min())

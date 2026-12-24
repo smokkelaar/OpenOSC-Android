@@ -127,7 +127,7 @@ fun ArbEditor(vm: AppViewModel, g: GeneratorControl, model: String) {
 
         // Preview, and the drawing surface in Draw mode.
         Canvas(
-            Modifier.fillMaxWidth().height(150.dp).background(Palette.surfaceHigh, RoundedCornerShape(8.dp))
+            Modifier.fillMaxWidth().height(LocalScreen.current.chart(150.dp)).background(Palette.surfaceHigh, RoundedCornerShape(8.dp))
                 .pointerInput(source) {
                     if (source != ArbSource.DRAW) return@pointerInput
                     var last: Offset? = null

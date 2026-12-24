@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,7 +26,7 @@ import org.openosc.core.scope.Units
 @Composable
 fun XyView(processed: ProcessedFrame?, settings: ScopeSettings?, modifier: Modifier = Modifier) {
     Box(modifier.background(Palette.background), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxHeight().aspectRatio(1f).padding(4.dp)) {
+        Canvas(Modifier.aspectRatio(1f).padding(4.dp)) {
             val w = size.width
             val h = size.height
             for (k in 0..8) {
@@ -65,7 +64,7 @@ fun XyView(processed: ProcessedFrame?, settings: ScopeSettings?, modifier: Modif
                 (phase?.let { "  Δφ ${"%.1f".format(it)}°" } ?: ""),
             color = Palette.textDim,
             fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp,
+            fontSize = 11.sp * LocalScreen.current.plotText,
             modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
         )
     }

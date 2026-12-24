@@ -118,7 +118,7 @@ fun SortSection(vm: AppViewModel, unit: String) {
         Text("Good ${tally.pass}   Low ${tally.low}   High ${tally.high}", color = Palette.textDim, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
     }
     if (tally.values.size >= 5) {
-        TrendHistogram(tally.values, unit, Modifier.fillMaxWidth().height(110.dp))
+        TrendHistogram(tally.values, unit, Modifier.fillMaxWidth().height(LocalScreen.current.chart(110.dp)))
         val fit = androidx.compose.runtime.remember(tally.values, sort) { org.openosc.core.dmm.Capability.of(tally.values, sort.low, sort.high) }
         fit?.let {
             Text(
