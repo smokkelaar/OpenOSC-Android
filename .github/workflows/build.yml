@@ -172,8 +172,10 @@ jobs:
             --notes "Signed with the release key: $OPENOSC_SIGNED. Install by sideloading the APK." \
             --verify-tag
 
+      # Not for Dependabot: its runs get no signing secret, so they would replace the signed
+      # APK with one that can't update an installed app.
       - name: Publish development build
-        if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
+        if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/') && !startsWith(github.ref, 'refs/heads/dependabot/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
