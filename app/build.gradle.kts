@@ -23,7 +23,9 @@ val appVersionCode = System.getenv("OPENOSC_VERSION_CODE")?.toIntOrNull() ?: 1
 
 android {
     namespace = "org.openosc.android"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "org.openosc.android"
