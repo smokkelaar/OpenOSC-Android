@@ -279,9 +279,12 @@ class FirmwareEmulatorTest : EmulatorHarness("OPENOSC_EMULATOR", "openosc.emulat
         step { engine.setMemoryDepth(2048) }
         step { engine.setMemoryDepth(32768) }
 
-        // Acquisition keys. Force only while armed: a held record has nothing to force.
+        // Acquisition keys. Single may finish before the next command is sent; force while
+        // continuously running so the firmware is still armed, then check the held-record guard.
         step { engine.single() }
-        delay(300)
+        expect("single capture", 5000) { engine.status.first { it != null && it.stopped } }
+        step { engine.run() }
+        expect("running", 5000) { engine.status.first { it != null && !it.stopped } }
         step { engine.forceTrigger() }
         step { engine.stopAcquisition() }
         expect("stopped", 5000) { engine.status.first { it != null && it.stopped } }
